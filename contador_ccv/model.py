@@ -69,6 +69,7 @@ class Session:
     croqui_rotation: float = 0.0   # giro da figura (graus, horário)
     croqui_zoom: float = 1.0       # aproximação da vista do croqui
     croqui_center: list[float] = field(default_factory=lambda: [0.5, 0.5])  # centro da vista (0–1 na figura)
+    tag_scale: float = 1.0         # tamanho das etiquetas no croqui
     calc_path: str = ""            # última planilha Calc. CCV usada na exportação
     counter_name: str = ""
     movements: list[Movement] = field(default_factory=list)

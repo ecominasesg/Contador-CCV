@@ -29,16 +29,21 @@ def _text_on(c: QColor) -> QColor:
 
 
 class ChipItem(QGraphicsObject):
-    H = 26
+    """Etiqueta do movimento: fundo escuro, contorno na cor do movimento e, quando há slot,
+    um círculo grande na cor do slot com a letra."""
 
     def __init__(self, view: "CroquiView", code: str, parent: QGraphicsItem):
         super().__init__(parent)
         self.view, self.code = view, code
         self.setFlag(QGraphicsItem.ItemIsMovable, True)
-        self.setFlag(QGraphicsItem.ItemIgnoresTransformations, True)  # tamanho fixo na tela
+        self.setFlag(QGraphicsItem.ItemIgnoresTransformations, True)  # tamanho fixo e sempre na horizontal
         self.setCursor(Qt.OpenHandCursor)
         self.setZValue(10)
         self._press = None
+
+    @property
+    def k(self) -> float:
+        return self.view.session.tag_scale
 
     def color(self) -> QColor:
         m = self.view.session.movement(self.code)
@@ -51,31 +56,35 @@ class ChipItem(QGraphicsObject):
         return self.code + (" ✓" if (m and m.done) else "")
 
     def boundingRect(self) -> QRectF:
+        k = self.k
+        h = 34 * k
         slot = self.view.session.slot_of(self.code)
-        w = 16 + 8.4 * len(self.text()) + (self.H if slot else 0)
-        return QRectF(-w / 2, -self.H / 2, w, self.H)
+        w = 20 * k + 10.5 * k * len(self.text()) + (h - 2 if slot else 0)
+        return QRectF(-w / 2, -h / 2, w, h)
 
     def paint(self, p: QPainter, *_):
+        k = self.k
         p.setRenderHint(QPainter.Antialiasing)
-        r = self.boundingRect().adjusted(1, 1, -1, -1)
+        r = self.boundingRect().adjusted(2, 2, -2, -2)
         slot = self.view.session.slot_of(self.code)
         col = self.color()
-        p.setPen(QPen(QColor(0, 0, 0, 140), 1.5))
-        p.setBrush(col)
+        # contorno grosso na cor do movimento, fundo escuro
+        p.setPen(QPen(col, 4 * k))
+        p.setBrush(QColor(12, 14, 18, 235))
         p.drawRoundedRect(r, r.height() / 2, r.height() / 2)
         tr = QRectF(r)
         if slot:
-            d = r.height() - 6
-            badge = QRectF(r.left() + 3, r.top() + 3, d, d)
-            p.setPen(QPen(QColor(0, 0, 0, 160), 1))
+            d = r.height() - 4 * k
+            badge = QRectF(r.left() + 2 * k, r.top() + 2 * k, d, d)
+            p.setPen(Qt.NoPen)
             p.setBrush(QColor(theme.SLOT_COLORS[slot]))
             p.drawEllipse(badge)
             p.setPen(QColor(theme.SLOT_TEXT))
-            p.setFont(theme.mono(12, True))
+            p.setFont(theme.mono(int(18 * k), True))
             p.drawText(badge, Qt.AlignCenter, slot)
-            tr.setLeft(badge.right() + 2)
-        p.setPen(_text_on(col))
-        p.setFont(theme.mono(12, True))
+            tr.setLeft(badge.right())
+        p.setPen(QColor("#FFFFFF"))
+        p.setFont(theme.mono(int(16 * k), True))
         p.drawText(tr, Qt.AlignCenter, self.text())
 
     def mousePressEvent(self, e):
@@ -304,6 +313,11 @@ class CroquiView(QGraphicsView):
         self.apply_view()
         self.bus.moved.emit()
 
+    def set_tag_scale(self, k: float):
+        self.session.tag_scale = round(min(max(k, 0.7), 1.9), 2)
+        self.refresh()
+        self.bus.moved.emit()
+
     def reset_view(self):
         self.session.croqui_zoom = 1.0
         self.session.croqui_center = [0.5, 0.5]
@@ -437,6 +451,8 @@ class CroquiToolbar(QWidget):
         btn("−", "Afastar", lambda: self.view.set_zoom(self.view.session.croqui_zoom / 1.25))
         btn("+", "Aproximar", lambda: self.view.set_zoom(self.view.session.croqui_zoom * 1.25))
         btn("Ajustar", "Mostrar a figura inteira", self.view.reset_view)
+        btn("Aa−", "Etiquetas menores", lambda: self.view.set_tag_scale(self.view.session.tag_scale - 0.15))
+        btn("Aa+", "Etiquetas maiores", lambda: self.view.set_tag_scale(self.view.session.tag_scale + 0.15))
         self.view.bus.moved.connect(self.sync)
         self.sync()
 

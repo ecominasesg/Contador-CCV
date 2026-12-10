@@ -19,15 +19,23 @@ from . import __version__
 from .keys import config_dir
 
 
+DEFAULT_SOURCE = "github:ecominasesg/Contador-CCV"
+
+
 def _source() -> str | None:
-    here = Path(sys.executable).parent if getattr(sys, "frozen", False) else Path(__file__).resolve().parents[1]
-    for p in (here / "atualizacao.json", config_dir() / "atualizacao.json"):
+    places = [config_dir() / "atualizacao.json"]          # permite trocar a fonte sem reinstalar
+    if getattr(sys, "frozen", False):
+        places.append(Path(getattr(sys, "_MEIPASS", Path(sys.executable).parent)) / "atualizacao.json")
+        places.append(Path(sys.executable).parent / "atualizacao.json")
+    else:
+        places.append(Path(__file__).resolve().parents[1] / "atualizacao.json")
+    for p in places:
         if p.exists():
             try:
-                return json.loads(p.read_text(encoding="utf-8")).get("fonte")
+                return json.loads(p.read_text(encoding="utf-8")).get("fonte") or DEFAULT_SOURCE
             except Exception:
-                return None
-    return None
+                pass
+    return DEFAULT_SOURCE
 
 
 def _ver(v: str) -> tuple:

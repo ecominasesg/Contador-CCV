@@ -9,9 +9,11 @@ próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são grav
 
 1. **Nova** → preencha projeto, nº da interseção, data, período (Manhã = 06:00, Tarde = 16:00,
    ou outro horário), o vídeo, o croqui do relatório e os movimentos (`1-3, 1-4, 2-4…`).
-2. No croqui, arraste cada movimento até a origem e posicione a câmera (arrastar move; roda do
-   mouse ou Alt + arrastar gira).
-3. Clique num movimento e escolha o slot (A–F). Até 6 movimentos por passada.
+2. No croqui, gire a figura (⟲ ⟳ 90° e ajuste fino) para ficar na mesma posição do vídeo; a roda do
+   mouse aproxima e arrastar o fundo move. Arraste cada movimento até a origem e posicione a câmera
+   (arraste para mover; puxe a bolinha amarela ou role o mouse sobre ela para girar).
+3. Clique num movimento e escolha o slot (A–F) ou a cor da etiqueta (dá para aplicar à aproximação
+   toda, para bater com as cores do croqui). Até 6 movimentos por passada.
 4. Dê play e conte. Teclas padrão:
 
    | Slot | Carro | Moto | Ônibus | Caminhão |
@@ -27,9 +29,10 @@ próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são grav
    Tudo pode ser trocado em **Configurar teclas**, com um perfil por contador.
 5. Terminada a passada, marque os movimentos como contados (✓), troque os slots e volte o vídeo
    para contar os seguintes. Tudo fica no mesmo arquivo `.ccv`.
-6. **Exportar Calc. CCV** → escolha a planilha do projeto. Abas que já existem são atualizadas;
-   as que faltam são criadas a partir da primeira aba de movimento do arquivo. Antes de gravar
-   por cima, o programa guarda uma cópia `(antes da exportação)`.
+6. **Exportar Calc. CCV** → escolha a planilha do projeto; as abas são gravadas nela mesmo (com uma
+   cópia `(antes da exportação)` guardada antes). Abas que já existem são atualizadas; as que
+   faltam são criadas a partir da primeira aba de movimento do arquivo. Nas próximas exportações o
+   programa já sugere a mesma planilha.
 
 O programa salva sozinho a cada 20 s (no `.ccv` da sessão ou, se ainda não salva, em
 `%APPDATA%\ContadorCCV\autosave.ccv`).

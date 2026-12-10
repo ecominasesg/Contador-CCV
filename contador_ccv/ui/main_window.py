@@ -16,7 +16,7 @@ from ..model import Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_cod
 from ..keys import ProfileStore, config_dir
 from ..export_calc import export_session, ExportError
 from . import theme
-from .croqui import CroquiView
+from .croqui import CroquiView, CroquiToolbar
 from .widgets import Timeline, MovementTable, SlotPanel
 from .dialogs import SessionDialog, KeysDialog, IMAGE_FILTER, VIDEO_FILTER
 
@@ -144,9 +144,11 @@ class MainWindow(QMainWindow):
         self.croqui = CroquiView(self.session)
         self.croqui.bus.clicked.connect(lambda _c: self._changed(refresh=True))
         self.croqui.bus.moved.connect(lambda: self._changed(refresh=False))
+        self.croqui_bar = CroquiToolbar(self.croqui)
+        pv.addWidget(self.croqui_bar)
         pv.addWidget(self.croqui, 1)
-        tip = QLabel("Arraste cada movimento até a origem; clique nele para escolher o slot (A–F). "
-                     "Câmera: arraste para mover, roda do mouse ou Alt + arrastar para girar.")
+        tip = QLabel("Etiquetas: arraste até a origem; clique para escolher slot ou cor. Câmera: puxe a bolinha "
+                     "amarela para girar. Figura: roda do mouse aproxima; arrastar o fundo move.")
         tip.setWordWrap(True); tip.setObjectName("muted"); pv.addWidget(tip)
         row = QHBoxLayout()
         s = QLabel("TECLAS · INTERVALO ATUAL"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
@@ -163,6 +165,7 @@ class MainWindow(QMainWindow):
     def set_session(self, s: Session):
         self.session = s
         self.croqui.set_session(s)
+        self.croqui_bar.sync()
         self.dirty = False
         if s.video_path and Path(s.video_path).exists():
             self.player.setSource(QUrl.fromLocalFile(s.video_path))
@@ -371,20 +374,36 @@ class MainWindow(QMainWindow):
     def export(self):
         if not self.session.counted_movements():
             QMessageBox.information(self, "Nada para exportar", "Ainda não há contagens nesta sessão."); return
-        src, _ = QFileDialog.getOpenFileName(self, "Planilha Calc. CCV do projeto", "", "Planilha Excel (*.xlsx)")
-        if not src:
-            return
-        dst, _ = QFileDialog.getSaveFileName(self, "Salvar planilha como", src, "Planilha Excel (*.xlsx)")
-        if not dst:
-            return
+        target = self.session.calc_path if self.session.calc_path and Path(self.session.calc_path).exists() else ""
+        if target:
+            box = QMessageBox(self)
+            box.setWindowTitle("Exportar para o Calc. CCV")
+            box.setText(f"Gravar as contagens na planilha\n{Path(target).name}?")
+            box.setInformativeText("Antes de gravar, uma cópia de segurança da planilha é guardada na mesma pasta.")
+            same = box.addButton("Gravar", QMessageBox.AcceptRole)
+            other = box.addButton("Escolher outra planilha…", QMessageBox.ActionRole)
+            box.addButton("Cancelar", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is other:
+                target = ""
+            elif box.clickedButton() is not same:
+                return
+        if not target:
+            target, _ = QFileDialog.getOpenFileName(
+                self, "Escolha a planilha Calc. CCV do projeto (as abas serão gravadas nela)",
+                str(Path(self.session.video_path).parent) if self.session.video_path else "", "Planilha Excel (*.xlsx)")
+            if not target:
+                return
         try:
-            res = export_session(self.session, src, dst, backup=True)
+            res = export_session(self.session, target, target, backup=True)
         except PermissionError:
-            QMessageBox.warning(self, "Arquivo aberto", "Não consegui gravar. Feche a planilha no Excel e tente de novo."); return
+            QMessageBox.warning(self, "Planilha aberta", "Não consegui gravar. Feche a planilha no Excel e tente de novo."); return
         except ExportError as e:
             QMessageBox.warning(self, "Exportação", str(e)); return
         except Exception as e:
             QMessageBox.critical(self, "Erro na exportação", repr(e)); return
+        self.session.calc_path = target
+        self.dirty = True
         msg = []
         if res["criadas"]:
             msg.append("Abas criadas: " + ", ".join(res["criadas"]))
@@ -392,7 +411,15 @@ class MainWindow(QMainWindow):
             msg.append("Abas atualizadas: " + ", ".join(res["atualizadas"]))
         if res["fora_da_planilha"]:
             msg.append("Intervalos fora de 06:00–22:00 (não gravados): " + ", ".join(res["fora_da_planilha"]))
-        QMessageBox.information(self, "Exportação concluída", "\n\n".join(msg) + f"\n\nArquivo: {dst}")
+        box = QMessageBox(self)
+        box.setWindowTitle("Exportação concluída")
+        box.setText("\n\n".join(msg))
+        box.setInformativeText(f"Planilha: {target}")
+        open_btn = box.addButton("Abrir planilha", QMessageBox.ActionRole)
+        box.addButton("OK", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(target))
 
     # ======================================================================
     # atualização da tela

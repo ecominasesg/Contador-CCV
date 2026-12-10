@@ -34,6 +34,7 @@ class Movement:
     y: float = 0.5
     done: bool = False        # contado numa passada anterior
     used: bool = False        # já esteve num slot nesta sessão (entra na exportação, mesmo com zero)
+    color: str = ""           # cor da etiqueta no croqui ("" = cor padrão da aproximação)
 
     @property
     def origin(self) -> int:
@@ -65,6 +66,10 @@ class Session:
     start_time: str = "06:00:00"   # hora real do primeiro quadro do vídeo
     video_path: str = ""
     croqui_path: str = ""
+    croqui_rotation: float = 0.0   # giro da figura (graus, horário)
+    croqui_zoom: float = 1.0       # aproximação da vista do croqui
+    croqui_center: list[float] = field(default_factory=lambda: [0.5, 0.5])  # centro da vista (0–1 na figura)
+    calc_path: str = ""            # última planilha Calc. CCV usada na exportação
     counter_name: str = ""
     movements: list[Movement] = field(default_factory=list)
     slots: dict[str, str | None] = field(default_factory=lambda: {s: None for s in SLOTS})
@@ -181,6 +186,7 @@ class Session:
         d["movements"] = [Movement(**m) for m in d.get("movements", [])]
         d["events"] = [Event(**e) for e in d.get("events", [])]
         d["camera"] = Camera(**d.get("camera", {}))
+        d["croqui_center"] = list(d.get("croqui_center", [0.5, 0.5]))
         slots = {s: None for s in SLOTS}
         slots.update(d.get("slots", {}))
         d["slots"] = slots

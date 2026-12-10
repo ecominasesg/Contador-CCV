@@ -1,0 +1,213 @@
+"""Modelo de dados da sessão de contagem.
+
+Cada toque de tecla vira um Evento com o tempo do vídeo (ms). Tudo o mais
+(volumes de 15 min, totais) é calculado a partir da lista de eventos.
+"""
+from __future__ import annotations
+
+import json
+import re
+from dataclasses import dataclass, field, asdict
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+
+CLASSES = ["carro", "moto", "onibus", "caminhao"]
+CLASS_LABELS = {"carro": "Carro", "moto": "Moto", "onibus": "Ônibus", "caminhao": "Caminhão"}
+# Fatores de equivalência da planilha Calc. CCV
+UVP = {"carro": 1.0, "moto": 0.5, "onibus": 2.25, "caminhao": 2.0}
+
+SLOTS = ["A", "B", "C", "D", "E", "F"]
+
+# A planilha Calc. CCV vai de 06:00 (linha 5) a 22:00 (linha 68), de 15 em 15 min.
+CALC_FIRST_MIN = 6 * 60
+CALC_LAST_MIN = 22 * 60
+INTERVAL_MIN = 15
+
+MOV_RE = re.compile(r"^(\d+)-(\d+)$")
+FORMAT_VERSION = 1
+
+
+@dataclass
+class Movement:
+    code: str                 # "origem-destino", ex.: "1-3"
+    x: float = 0.5            # posição do botão no croqui (0–1)
+    y: float = 0.5
+    done: bool = False        # contado numa passada anterior
+    used: bool = False        # já esteve num slot nesta sessão (entra na exportação, mesmo com zero)
+
+    @property
+    def origin(self) -> int:
+        return int(self.code.split("-")[0])
+
+
+@dataclass
+class Event:
+    t_ms: int                 # posição no vídeo
+    mov: str
+    cls: str
+
+
+@dataclass
+class Camera:
+    x: float = 0.9
+    y: float = 0.9
+    angle: float = -45.0      # graus; 0 = apontando para cima
+    visible: bool = True
+
+
+@dataclass
+class Session:
+    project: str = ""
+    intersection: int = 1
+    intersection_name: str = ""
+    survey_date: str = ""          # AAAA-MM-DD
+    period: str = "Manhã"
+    start_time: str = "06:00:00"   # hora real do primeiro quadro do vídeo
+    video_path: str = ""
+    croqui_path: str = ""
+    counter_name: str = ""
+    movements: list[Movement] = field(default_factory=list)
+    slots: dict[str, str | None] = field(default_factory=lambda: {s: None for s in SLOTS})
+    camera: Camera = field(default_factory=Camera)
+    events: list[Event] = field(default_factory=list)
+    duration_ms: int = 0
+    file_path: str = ""            # onde a sessão está salva (não gravado)
+
+    # ---------- movimentos ----------
+    def movement(self, code: str) -> Movement | None:
+        return next((m for m in self.movements if m.code == code), None)
+
+    def add_movement(self, code: str) -> Movement:
+        code = normalize_code(code)
+        m = self.movement(code)
+        if m is None:
+            n = len(self.movements)
+            m = Movement(code, x=0.1 + 0.12 * (n % 7), y=0.08 + 0.08 * (n // 7))
+            self.movements.append(m)
+            self.movements.sort(key=lambda mm: tuple(int(p) for p in mm.code.split("-")))
+        return m
+
+    def remove_movement(self, code: str) -> None:
+        self.movements = [m for m in self.movements if m.code != code]
+        for s, c in self.slots.items():
+            if c == code:
+                self.slots[s] = None
+
+    def slot_of(self, code: str) -> str | None:
+        return next((s for s, c in self.slots.items() if c == code), None)
+
+    def assign(self, slot: str, code: str | None) -> None:
+        # um movimento ocupa no máximo um slot
+        for s, c in self.slots.items():
+            if c == code:
+                self.slots[s] = None
+        self.slots[slot] = code
+        m = self.movement(code) if code else None
+        if m:
+            m.used = True
+
+    # ---------- tempo ----------
+    def start_dt(self) -> datetime:
+        d = date.fromisoformat(self.survey_date) if self.survey_date else date.today()
+        h, m, *rest = [int(p) for p in self.start_time.split(":")]
+        s = rest[0] if rest else 0
+        return datetime.combine(d, time(h, m, s))
+
+    def clock_at(self, t_ms: int) -> datetime:
+        return self.start_dt() + timedelta(milliseconds=t_ms)
+
+    def clock_minutes(self, t_ms: int) -> float:
+        st = self.start_dt()
+        return st.hour * 60 + st.minute + st.second / 60 + t_ms / 60000
+
+    def interval_start_min(self, t_ms: int) -> int:
+        """Minuto do dia (múltiplo de 15) do intervalo que contém t."""
+        m = self.clock_minutes(t_ms)
+        return int(m // INTERVAL_MIN) * INTERVAL_MIN
+
+    def period_intervals(self) -> list[int]:
+        """Inícios (minuto do dia) dos intervalos cobertos pelo vídeo."""
+        if self.duration_ms <= 0:
+            return []
+        first = self.interval_start_min(0)
+        last = self.interval_start_min(max(self.duration_ms - 1, 0))
+        return list(range(first, last + 1, INTERVAL_MIN))
+
+    # ---------- agregação ----------
+    def counts(self) -> dict[str, dict[int, dict[str, int]]]:
+        """{movimento: {inicio_intervalo_min: {classe: n}}}"""
+        out: dict[str, dict[int, dict[str, int]]] = {}
+        for e in self.events:
+            k = self.interval_start_min(e.t_ms)
+            out.setdefault(e.mov, {}).setdefault(k, {c: 0 for c in CLASSES})[e.cls] += 1
+        return out
+
+    def interval_counts(self, mov: str, start_min: int) -> dict[str, int]:
+        res = {c: 0 for c in CLASSES}
+        for e in self.events:
+            if e.mov == mov and self.interval_start_min(e.t_ms) == start_min:
+                res[e.cls] += 1
+        return res
+
+    def total_counts(self, mov: str) -> dict[str, int]:
+        res = {c: 0 for c in CLASSES}
+        for e in self.events:
+            if e.mov == mov:
+                res[e.cls] += 1
+        return res
+
+    def counted_movements(self) -> list[str]:
+        """Movimentos contados nesta sessão: têm registros ou passaram por um slot.
+
+        Movimentos só marcados como contados (✓) sem nunca terem tido slot aqui
+        foram contados em outro lugar e não são gravados, para não apagar dados.
+        """
+        with_events = {e.mov for e in self.events}
+        return [m.code for m in self.movements if m.code in with_events or m.used]
+
+    # ---------- arquivo ----------
+    def to_dict(self) -> dict:
+        d = asdict(self)
+        d.pop("file_path", None)
+        d["format"] = FORMAT_VERSION
+        d["app"] = "Contador CCV"
+        return d
+
+    @classmethod
+    def from_dict(cls, d: dict) -> "Session":
+        d = dict(d)
+        d.pop("format", None)
+        d.pop("app", None)
+        d["movements"] = [Movement(**m) for m in d.get("movements", [])]
+        d["events"] = [Event(**e) for e in d.get("events", [])]
+        d["camera"] = Camera(**d.get("camera", {}))
+        slots = {s: None for s in SLOTS}
+        slots.update(d.get("slots", {}))
+        d["slots"] = slots
+        known = set(cls.__dataclass_fields__)
+        return cls(**{k: v for k, v in d.items() if k in known})
+
+    def save(self, path: str | Path) -> None:
+        path = Path(path)
+        tmp = path.with_suffix(path.suffix + ".tmp")
+        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.replace(path)
+        self.file_path = str(path)
+
+    @classmethod
+    def load(cls, path: str | Path) -> "Session":
+        s = cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        s.file_path = str(path)
+        return s
+
+
+def normalize_code(code: str) -> str:
+    code = code.strip().replace(" ", "").replace("–", "-")
+    if not MOV_RE.match(code):
+        raise ValueError(f"Movimento inválido: {code!r} (use origem-destino, ex.: 1-3)")
+    o, d = code.split("-")
+    return f"{int(o)}-{int(d)}"
+
+
+def fmt_hm(minutes: int) -> str:
+    return f"{minutes // 60:02d}:{minutes % 60:02d}"

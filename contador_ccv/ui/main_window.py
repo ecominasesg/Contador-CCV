@@ -1,0 +1,440 @@
+from __future__ import annotations
+
+import threading
+from pathlib import Path
+
+from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, Signal, QObject
+from PySide6.QtGui import QKeySequence, QDesktopServices, QAction
+from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
+from PySide6.QtMultimediaWidgets import QVideoWidget
+from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
+                               QFileDialog, QMessageBox, QInputDialog, QApplication, QLineEdit, QAbstractSpinBox,
+                               QComboBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QStatusBar)
+
+from .. import __version__, APP_NAME, updater
+from ..model import Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
+from ..keys import ProfileStore, config_dir
+from ..export_calc import export_session, ExportError
+from . import theme
+from .croqui import CroquiView
+from .widgets import Timeline, MovementTable, SlotPanel
+from .dialogs import SessionDialog, KeysDialog, IMAGE_FILTER, VIDEO_FILTER
+
+SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
+SESSION_FILTER = "Contagem CCV (*.ccv);;Todos os arquivos (*)"
+
+
+class _Signals(QObject):
+    update_found = Signal(dict)
+
+
+class MainWindow(QMainWindow):
+    def __init__(self):
+        super().__init__()
+        self.setWindowTitle(APP_NAME)
+        self.resize(1440, 900)
+        self.store = ProfileStore()
+        self.session = Session()
+        self.dirty = False
+        self.last_interval = None
+        self.sig = _Signals()
+        self.sig.update_found.connect(self._show_update)
+
+        # ---------- player ----------
+        self.player = QMediaPlayer(self)
+        self.audio = QAudioOutput(self); self.audio.setMuted(True)
+        self.player.setAudioOutput(self.audio)
+        self.video = QVideoWidget()
+        self.video.setStyleSheet("background:#000")
+        self.video.setSizePolicy(QSizePolicy.Expanding, QSizePolicy.Expanding)
+        self.player.setVideoOutput(self.video)
+        self.player.positionChanged.connect(self._on_position)
+        self.player.durationChanged.connect(self._on_duration)
+        self.player.playbackStateChanged.connect(self._on_state)
+        self.player.errorOccurred.connect(lambda *_: self.status.showMessage("Erro no vídeo: " + self.player.errorString()))
+
+        self._build_ui()
+        QApplication.instance().installEventFilter(self)
+
+        self.autosave = QTimer(self); self.autosave.setInterval(20000)
+        self.autosave.timeout.connect(self._autosave); self.autosave.start()
+        threading.Thread(target=lambda: (lambda i: i and self.sig.update_found.emit(i))(updater.check()), daemon=True).start()
+        self._refresh_all()
+
+    # ======================================================================
+    # interface
+    # ======================================================================
+    def _build_ui(self):
+        root = QWidget(); root.setObjectName("root")
+        self.setCentralWidget(root)
+        v = QVBoxLayout(root); v.setContentsMargins(0, 0, 0, 0); v.setSpacing(0)
+
+        # cabeçalho
+        header = QWidget(); header.setObjectName("header"); header.setFixedHeight(52)
+        h = QHBoxLayout(header); h.setContentsMargins(20, 0, 20, 0); h.setSpacing(10)
+        t = QLabel(APP_NAME); t.setStyleSheet("font-weight:700; font-size:16px"); h.addWidget(t)
+        self.info = QLabel(); self.info.setObjectName("muted"); h.addWidget(self.info, 1)
+        self.update_btn = QPushButton(); self.update_btn.setObjectName("update"); self.update_btn.hide(); h.addWidget(self.update_btn)
+        for txt, fn in (("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
+                        ("Dados", self.edit_session)):
+            b = QPushButton(txt); b.clicked.connect(fn); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
+        exp = QPushButton("Exportar Calc. CCV"); exp.setObjectName("primary"); exp.clicked.connect(self.export)
+        exp.setFocusPolicy(Qt.NoFocus); h.addWidget(exp)
+        v.addWidget(header)
+
+        body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
+        v.addLayout(body, 1)
+
+        # coluna do vídeo (2/3)
+        left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(0)
+        lv.addWidget(self.video, 1)
+
+        ctrl = QWidget(); ctrl.setFixedHeight(64); ctrl.setStyleSheet(f"border-bottom:1px solid {theme.LINE}")
+        c = QHBoxLayout(ctrl); c.setContentsMargins(20, 0, 20, 0); c.setSpacing(10)
+        b = QPushButton("−10 s"); b.clicked.connect(lambda: self.skip(-10000)); b.setFocusPolicy(Qt.NoFocus); c.addWidget(b)
+        self.play_btn = QPushButton("▶"); self.play_btn.setObjectName("play"); self.play_btn.setFixedSize(44, 44)
+        self.play_btn.clicked.connect(self.toggle_play); self.play_btn.setFocusPolicy(Qt.NoFocus); c.addWidget(self.play_btn)
+        b = QPushButton("+10 s"); b.clicked.connect(lambda: self.skip(10000)); b.setFocusPolicy(Qt.NoFocus); c.addWidget(b)
+        self.speed_group = QButtonGroup(self)
+        sp = QHBoxLayout(); sp.setSpacing(2)
+        for r in SPEEDS:
+            sb = QPushButton(f"{r:g}×".replace(".", ",")); sb.setCheckable(True); sb.setFocusPolicy(Qt.NoFocus)
+            sb.setStyleSheet("padding:4px 8px"); self.speed_group.addButton(sb); sp.addWidget(sb)
+            sb.clicked.connect(lambda _=False, r=r: self.set_speed(r))
+            if r == 1.0:
+                sb.setChecked(True)
+        c.addLayout(sp)
+        c.addSpacing(12)
+        self.clock = QLabel("--:--:--"); self.clock.setFont(theme.mono(22, True)); c.addWidget(self.clock)
+        self.interval_lbl = QLabel(); self.interval_lbl.setObjectName("muted"); c.addWidget(self.interval_lbl)
+        c.addStretch()
+        right_info = QVBoxLayout(); right_info.setSpacing(2)
+        self.pos_lbl = QLabel(); self.pos_lbl.setFont(theme.mono(13)); self.pos_lbl.setAlignment(Qt.AlignRight)
+        self.last_lbl = QLabel(); self.last_lbl.setObjectName("muted"); self.last_lbl.setAlignment(Qt.AlignRight)
+        right_info.addWidget(self.pos_lbl); right_info.addWidget(self.last_lbl)
+        c.addLayout(right_info)
+        lv.addWidget(ctrl)
+
+        tl = QWidget(); tlv = QVBoxLayout(tl); tlv.setContentsMargins(20, 10, 20, 6)
+        self.timeline = Timeline(); self.timeline.seek.connect(self.player.setPosition)
+        tlv.addWidget(self.timeline)
+        lv.addWidget(tl)
+
+        tb = QWidget(); tbv = QVBoxLayout(tb); tbv.setContentsMargins(20, 4, 20, 14); tbv.setSpacing(6)
+        row = QHBoxLayout()
+        s = QLabel("MOVIMENTOS DA INTERSEÇÃO"); s.setObjectName("section"); row.addWidget(s)
+        hint = QLabel("✓ contado em passada anterior"); hint.setObjectName("muted"); row.addWidget(hint)
+        row.addStretch()
+        self.mode_btn = QPushButton("Mostrar total"); self.mode_btn.setCheckable(True); self.mode_btn.setFocusPolicy(Qt.NoFocus)
+        self.mode_btn.toggled.connect(self._toggle_mode); row.addWidget(self.mode_btn)
+        tbv.addLayout(row)
+        self.table = MovementTable(); tbv.addWidget(self.table)
+        lv.addWidget(tb)
+        body.addWidget(left, 2)
+
+        # painel direito (1/3)
+        panel = QWidget(); panel.setObjectName("panel")
+        panel.setStyleSheet(f"QWidget#panel {{ background:{theme.PANEL}; border-left:1px solid {theme.LINE}; }}")
+        pv = QVBoxLayout(panel); pv.setContentsMargins(20, 16, 20, 16); pv.setSpacing(10)
+        row = QHBoxLayout()
+        s = QLabel("MAPA DE MOVIMENTOS · CROQUI"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
+        b = QPushButton("+ Movimento"); b.clicked.connect(self.add_movement); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        b = QPushButton("Trocar imagem"); b.clicked.connect(self.change_croqui); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        pv.addLayout(row)
+        self.croqui = CroquiView(self.session)
+        self.croqui.bus.clicked.connect(lambda _c: self._changed(refresh=True))
+        self.croqui.bus.moved.connect(lambda: self._changed(refresh=False))
+        pv.addWidget(self.croqui, 1)
+        tip = QLabel("Arraste cada movimento até a origem; clique nele para escolher o slot (A–F). "
+                     "Câmera: arraste para mover, roda do mouse ou Alt + arrastar para girar.")
+        tip.setWordWrap(True); tip.setObjectName("muted"); pv.addWidget(tip)
+        row = QHBoxLayout()
+        s = QLabel("TECLAS · INTERVALO ATUAL"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
+        b = QPushButton("Configurar teclas"); b.clicked.connect(self.configure_keys); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        pv.addLayout(row)
+        self.slots_panel = SlotPanel(); pv.addWidget(self.slots_panel)
+        body.addWidget(panel, 1)
+
+        self.status = QStatusBar(); self.setStatusBar(self.status)
+
+    # ======================================================================
+    # sessão
+    # ======================================================================
+    def set_session(self, s: Session):
+        self.session = s
+        self.croqui.set_session(s)
+        self.dirty = False
+        if s.video_path and Path(s.video_path).exists():
+            self.player.setSource(QUrl.fromLocalFile(s.video_path))
+            self.player.pause()
+        elif s.video_path:
+            QMessageBox.warning(self, "Vídeo não encontrado", f"Não encontrei o vídeo:\n{s.video_path}\n\nUse “Dados” para apontar o novo local.")
+        self._refresh_all()
+
+    def new_session(self):
+        if not self._confirm_discard():
+            return
+        d = SessionDialog(None, self)
+        if d.exec():
+            s = d.session
+            self.set_session(s)
+            self.dirty = True
+            self.save_session(ask=True)
+
+    def edit_session(self):
+        old_video = self.session.video_path
+        d = SessionDialog(self.session, self)
+        if d.exec():
+            if self.session.video_path != old_video:
+                self.player.setSource(QUrl.fromLocalFile(self.session.video_path))
+            self.croqui.rebuild()
+            self._changed()
+
+    def open_session(self):
+        if not self._confirm_discard():
+            return
+        p, _ = QFileDialog.getOpenFileName(self, "Abrir contagem", "", SESSION_FILTER)
+        if p:
+            try:
+                self.set_session(Session.load(p))
+            except Exception as e:
+                QMessageBox.critical(self, "Erro", f"Não consegui abrir o arquivo:\n{e}")
+
+    def save_session(self, ask: bool = False) -> bool:
+        path = self.session.file_path
+        if ask or not path:
+            base = self.session.video_path and str(Path(self.session.video_path).with_suffix(".ccv")) or ""
+            path, _ = QFileDialog.getSaveFileName(self, "Salvar contagem", path or base, SESSION_FILTER)
+            if not path:
+                return False
+        self.session.save(path)
+        self.dirty = False
+        self.status.showMessage(f"Contagem salva em {path}", 5000)
+        self._refresh_info()
+        return True
+
+    def _autosave(self):
+        if not self.dirty:
+            return
+        try:
+            if self.session.file_path:
+                self.session.save(self.session.file_path)
+            else:
+                p = config_dir() / "autosave.ccv"
+                self.session.save(p); self.session.file_path = ""
+            self.dirty = False
+        except Exception as e:
+            self.status.showMessage(f"Falha no salvamento automático: {e}")
+
+    def _confirm_discard(self) -> bool:
+        if not self.dirty or not self.session.events:
+            return True
+        r = QMessageBox.question(self, "Contagem não salva", "Salvar a contagem atual antes?",
+                                 QMessageBox.Save | QMessageBox.Discard | QMessageBox.Cancel)
+        if r == QMessageBox.Save:
+            return self.save_session()
+        return r == QMessageBox.Discard
+
+    def closeEvent(self, e):
+        if self._confirm_discard():
+            e.accept()
+        else:
+            e.ignore()
+
+    # ======================================================================
+    # croqui / movimentos / teclas
+    # ======================================================================
+    def change_croqui(self):
+        p, _ = QFileDialog.getOpenFileName(self, "Croqui da interseção", "", IMAGE_FILTER)
+        if p:
+            self.session.croqui_path = p
+            self.croqui.rebuild(); self._changed()
+
+    def add_movement(self):
+        t, ok = QInputDialog.getText(self, "Novo movimento", "Movimento (origem-destino), ex.: 2-4\nVários: separe por vírgula")
+        if not ok:
+            return
+        try:
+            for part in t.split(","):
+                if part.strip():
+                    self.session.add_movement(normalize_code(part))
+        except ValueError as e:
+            QMessageBox.warning(self, "Movimento inválido", str(e)); return
+        self.croqui.rebuild(); self._changed()
+
+    def configure_keys(self):
+        was_playing = self.player.playbackState() == QMediaPlayer.PlayingState
+        self.player.pause()
+        KeysDialog(self.store, self.session, self).exec()
+        self._refresh_all()
+        if was_playing:
+            self.player.play()
+
+    # ======================================================================
+    # vídeo
+    # ======================================================================
+    def toggle_play(self):
+        if self.player.playbackState() == QMediaPlayer.PlayingState:
+            self.player.pause()
+        else:
+            self.player.play()
+
+    def skip(self, ms: int):
+        self.player.setPosition(max(0, min(self.player.position() + ms, max(self.player.duration(), 0))))
+
+    def set_speed(self, r: float):
+        self.player.setPlaybackRate(r)
+        for b in self.speed_group.buttons():
+            b.setChecked(b.text() == f"{r:g}×".replace(".", ","))
+
+    def change_speed(self, step: int):
+        cur = self.player.playbackRate()
+        i = min(range(len(SPEEDS)), key=lambda k: abs(SPEEDS[k] - cur))
+        self.set_speed(SPEEDS[max(0, min(len(SPEEDS) - 1, i + step))])
+
+    def _on_state(self, st):
+        self.play_btn.setText("❚❚" if st == QMediaPlayer.PlayingState else "▶")
+
+    def _on_duration(self, d):
+        if d > 0:
+            self.session.duration_ms = int(d)
+            self._refresh_all()
+
+    def _on_position(self, pos):
+        s = self.session
+        self.clock.setText(s.clock_at(pos).strftime("%H:%M:%S"))
+        iv = s.interval_start_min(pos)
+        self.interval_lbl.setText(f"intervalo {fmt_hm(iv)}–{fmt_hm(iv + 15)}")
+        self.pos_lbl.setText(f"vídeo {_hms(pos)} / {_hms(self.player.duration())}")
+        self.timeline.set_pos(pos)
+        if iv != self.last_interval:
+            self.last_interval = iv
+            self._refresh_counts()
+
+    # ======================================================================
+    # contagem
+    # ======================================================================
+    def eventFilter(self, obj, ev):
+        if ev.type() != QEvent.KeyPress or not self.isActiveWindow():
+            return False
+        if QApplication.activeModalWidget() is not None:
+            return False
+        fw = QApplication.focusWidget()
+        if isinstance(fw, (QLineEdit, QAbstractSpinBox, QComboBox, QPlainTextEdit)):
+            return False
+        if ev.isAutoRepeat():
+            return True
+        seq = QKeySequence(ev.keyCombination()).toString().upper()
+        ctrl = {k: v.upper() for k, v in self.store.profile.controls.items()}
+        actions = {"play_pause": self.toggle_play, "back": lambda: self.skip(-10000),
+                   "forward": lambda: self.skip(10000), "slower": lambda: self.change_speed(-1),
+                   "faster": lambda: self.change_speed(1), "undo": self.undo}
+        for k, fn in actions.items():
+            if seq and seq == ctrl.get(k):
+                fn(); return True
+        if ev.modifiers() & (Qt.ControlModifier | Qt.AltModifier | Qt.MetaModifier):
+            return False
+        text = ev.text().upper()
+        if not text.strip():
+            return False
+        hit = self.store.profile.lookup(text)
+        if not hit:
+            return False
+        slot, cls = hit
+        code = self.session.slots.get(slot)
+        if not code:
+            self.status.showMessage(f"Slot {slot} sem movimento. Clique num movimento do croqui para atribuir.", 4000)
+            return True
+        if self.session.duration_ms <= 0:
+            self.status.showMessage("Abra o vídeo antes de contar.", 4000)
+            return True
+        pos = int(self.player.position())
+        self.session.events.append(Event(pos, code, cls))
+        self.slots_panel.flash(slot, CLASSES.index(cls))
+        self.last_lbl.setText(f"Último: {self.session.clock_at(pos):%H:%M:%S} · {slot} {code} · {CLASS_LABELS[cls]} — Ctrl+Z desfaz")
+        self.dirty = True
+        self._refresh_counts()
+        return True
+
+    def undo(self):
+        if not self.session.events:
+            return
+        e = self.session.events.pop()
+        slot = self.session.slot_of(e.mov) or ""
+        self.last_lbl.setText(f"Desfeito: {self.session.clock_at(e.t_ms):%H:%M:%S} · {slot} {e.mov} · {CLASS_LABELS[e.cls]}")
+        self.dirty = True
+        self._refresh_counts()
+
+    # ======================================================================
+    # exportação
+    # ======================================================================
+    def export(self):
+        if not self.session.counted_movements():
+            QMessageBox.information(self, "Nada para exportar", "Ainda não há contagens nesta sessão."); return
+        src, _ = QFileDialog.getOpenFileName(self, "Planilha Calc. CCV do projeto", "", "Planilha Excel (*.xlsx)")
+        if not src:
+            return
+        dst, _ = QFileDialog.getSaveFileName(self, "Salvar planilha como", src, "Planilha Excel (*.xlsx)")
+        if not dst:
+            return
+        try:
+            res = export_session(self.session, src, dst, backup=True)
+        except PermissionError:
+            QMessageBox.warning(self, "Arquivo aberto", "Não consegui gravar. Feche a planilha no Excel e tente de novo."); return
+        except ExportError as e:
+            QMessageBox.warning(self, "Exportação", str(e)); return
+        except Exception as e:
+            QMessageBox.critical(self, "Erro na exportação", repr(e)); return
+        msg = []
+        if res["criadas"]:
+            msg.append("Abas criadas: " + ", ".join(res["criadas"]))
+        if res["atualizadas"]:
+            msg.append("Abas atualizadas: " + ", ".join(res["atualizadas"]))
+        if res["fora_da_planilha"]:
+            msg.append("Intervalos fora de 06:00–22:00 (não gravados): " + ", ".join(res["fora_da_planilha"]))
+        QMessageBox.information(self, "Exportação concluída", "\n\n".join(msg) + f"\n\nArquivo: {dst}")
+
+    # ======================================================================
+    # atualização da tela
+    # ======================================================================
+    def _changed(self, refresh: bool = True):
+        self.dirty = True
+        if refresh:
+            self._refresh_all()
+
+    def _current_interval(self) -> int:
+        return self.session.interval_start_min(int(self.player.position()))
+
+    def _refresh_counts(self):
+        iv = self._current_interval()
+        self.table.mode_total = self.mode_btn.isChecked()
+        self.table.update_from(self.session, self.store.profile, iv)
+        self.slots_panel.update_from(self.session, self.store.profile, iv)
+        self.timeline.set_state(self.session, int(self.player.position()))
+
+    def _refresh_info(self):
+        s = self.session
+        name = Path(s.file_path).name if s.file_path else "não salva"
+        video = Path(s.video_path).name if s.video_path else "sem vídeo"
+        self.info.setText(f"{s.project or '[Projeto]'} · Interseção {s.intersection:02d} · {s.period} · "
+                          f"início {s.start_time} · {video} · {name}")
+
+    def _refresh_all(self):
+        self._refresh_info()
+        self.croqui.refresh()
+        self._refresh_counts()
+        self._on_position(int(self.player.position()))
+
+    def _toggle_mode(self, on):
+        self.mode_btn.setText("Mostrar intervalo" if on else "Mostrar total")
+        self._refresh_counts()
+
+    def _show_update(self, info: dict):
+        self.update_btn.setText(f"Nova versão {info.get('versao')} disponível")
+        self.update_btn.show()
+        self.update_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(info.get("url", ""))))
+
+
+def _hms(ms: int) -> str:
+    ms = max(int(ms), 0) // 1000
+    return f"{ms // 3600:02d}:{ms % 3600 // 60:02d}:{ms % 60:02d}"

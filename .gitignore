@@ -1,0 +1,11 @@
+__pycache__/
+*.pyc
+build/
+dist/
+*.spec.bak
+*.ccv
+*.xlsx
+*.xlsm
+*.m4v
+*.mp4
+.venv/

@@ -1,0 +1,63 @@
+# Contador CCV
+
+Programa da Ecominas para contagem classificada de veículos (CCV) a partir dos vídeos de campo.
+O vídeo é assistido dentro do programa, cada veículo é registrado por tecla e a hora é tirada do
+próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são gravadas na planilha
+**Calc. CCV** do projeto, uma aba por movimento (`interseção.origem-destino`, ex.: `3.1-3`).
+
+## Como usar
+
+1. **Nova** → preencha projeto, nº da interseção, data, período (Manhã = 06:00, Tarde = 16:00,
+   ou outro horário), o vídeo, o croqui do relatório e os movimentos (`1-3, 1-4, 2-4…`).
+2. No croqui, arraste cada movimento até a origem e posicione a câmera (arrastar move; roda do
+   mouse ou Alt + arrastar gira).
+3. Clique num movimento e escolha o slot (A–F). Até 6 movimentos por passada.
+4. Dê play e conte. Teclas padrão:
+
+   | Slot | Carro | Moto | Ônibus | Caminhão |
+   |---|---|---|---|---|
+   | A | Q | W | E | R |
+   | B | A | S | D | F |
+   | C | Z | X | C | V |
+   | D | U | I | O | P |
+   | E | J | K | L | Ç |
+   | F | M | , | . | ; |
+
+   Espaço = play/pausa · ← → = 10 s · [ ] = velocidade · Ctrl+Z = desfaz o último registro.
+   Tudo pode ser trocado em **Configurar teclas**, com um perfil por contador.
+5. Terminada a passada, marque os movimentos como contados (✓), troque os slots e volte o vídeo
+   para contar os seguintes. Tudo fica no mesmo arquivo `.ccv`.
+6. **Exportar Calc. CCV** → escolha a planilha do projeto. Abas que já existem são atualizadas;
+   as que faltam são criadas a partir da primeira aba de movimento do arquivo. Antes de gravar
+   por cima, o programa guarda uma cópia `(antes da exportação)`.
+
+O programa salva sozinho a cada 20 s (no `.ccv` da sessão ou, se ainda não salva, em
+`%APPDATA%\ContadorCCV\autosave.ccv`).
+
+### O que vai para a planilha
+- Colunas B–E (auto, moto, ônibus, caminhão), linhas 5–68 (06:00 a 22:00), célula F3 (data).
+- Só entram movimentos contados nesta sessão (que tiveram slot ou registros). Movimentos só
+  marcados com ✓ e nunca colocados num slot aqui não são tocados.
+- Fórmulas, formatação, imagens e capa ficam como estão; o Excel recalcula ao abrir.
+
+## Desenvolvimento
+
+```
+pip install -r requirements-dev.txt
+python run.py                 # abre o programa
+python tests/test_model.py    # testes
+pyinstaller ContadorCCV.spec  # gera dist/ContadorCCV
+```
+
+## Versões e atualização automática
+
+1. Altere `__version__` em `contador_ccv/__init__.py`.
+2. `git tag v0.2.0 && git push --tags`.
+3. O GitHub Actions (`.github/workflows/release.yml`) gera `ContadorCCV-setup-0.2.0.exe` e publica
+   a release.
+
+Ao abrir, o programa consulta a fonte indicada em `atualizacao.json` e mostra um botão quando há
+versão nova. A consulta ao GitHub sem senha só funciona com releases públicas: deixe este
+repositório público ou crie um repositório público só para as releases (o código não contém
+dados de clientes). Alternativa: apontar `fonte` para um JSON numa pasta de rede ou SharePoint
+(`{"versao": "0.2.0", "url": "...exe"}`).

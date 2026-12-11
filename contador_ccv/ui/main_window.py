@@ -15,6 +15,8 @@ from .. import __version__, APP_NAME, updater
 from ..model import Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
 from ..keys import ProfileStore, config_dir
 from ..export_calc import export_session, ExportError
+from ..export_log import export_log
+from datetime import datetime
 from . import theme
 from .croqui import CroquiView, CroquiToolbar
 from .widgets import Timeline, MovementTable, SlotPanel
@@ -79,7 +81,7 @@ class MainWindow(QMainWindow):
         self.info = QLabel(); self.info.setObjectName("muted"); h.addWidget(self.info, 1)
         self.update_btn = QPushButton(); self.update_btn.setObjectName("update"); self.update_btn.hide(); h.addWidget(self.update_btn)
         for txt, fn in (("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
-                        ("Dados", self.edit_session)):
+                        ("Dados", self.edit_session), ("Log de auditoria", self.export_audit)):
             b = QPushButton(txt); b.clicked.connect(fn); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
         exp = QPushButton("Exportar Calc. CCV"); exp.setObjectName("primary"); exp.clicked.connect(self.export)
         exp.setFocusPolicy(Qt.NoFocus); h.addWidget(exp)
@@ -172,6 +174,8 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self._resume_ms = s.last_position_ms
         self._saved_pos = s.last_position_ms
+        self.set_speed(1.0)
+        self._show_last()
         if s.video_path and Path(s.video_path).exists():
             self.player.setSource(QUrl.fromLocalFile(s.video_path))
             self.player.pause()
@@ -325,7 +329,7 @@ class MainWindow(QMainWindow):
         if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self._resume_ms > 0:
             ms, self._resume_ms = self._resume_ms, 0
             self.player.setPosition(ms)
-            self.set_speed(self.session.playback_rate or 1.0)
+            self.set_speed(1.0)
             self.status.showMessage(
                 f"Retomando de onde parou: {self.session.clock_at(ms):%H:%M:%S} (vídeo {_hms(ms)})", 8000)
 
@@ -383,18 +387,31 @@ class MainWindow(QMainWindow):
             self.status.showMessage("Abra o vídeo antes de contar.", 4000)
             return True
         pos = int(self.player.position())
-        self.session.events.append(Event(pos, code, cls))
+        self.session.events.append(Event(pos, code, cls, slot=slot, key=text,
+                                         registered_at=datetime.now().isoformat(timespec="seconds"),
+                                         counter=self.session.counter_name or self.store.current))
         self.slots_panel.flash(slot, CLASSES.index(cls))
-        self.last_lbl.setText(f"Último: {self.session.clock_at(pos):%H:%M:%S} · {slot} {code} · {CLASS_LABELS[cls]} — Ctrl+Z desfaz")
+        self._show_last()
         self.dirty = True
         self._refresh_counts()
         return True
+
+    def _show_last(self):
+        if not self.session.events:
+            self.last_lbl.setText("")
+            return
+        e = self.session.events[-1]
+        slot = e.slot or self.session.slot_of(e.mov) or ""
+        self.last_lbl.setText(f"Último: {self.session.clock_at(e.t_ms):%H:%M:%S} · {slot} {e.mov} · "
+                              f"{CLASS_LABELS[e.cls]} — Ctrl+Z desfaz")
 
     def undo(self):
         if not self.session.events:
             return
         e = self.session.events.pop()
-        slot = self.session.slot_of(e.mov) or ""
+        e.undone_at = datetime.now().isoformat(timespec="seconds")
+        self.session.undone.append(e)
+        slot = e.slot or self.session.slot_of(e.mov) or ""
         self.last_lbl.setText(f"Desfeito: {self.session.clock_at(e.t_ms):%H:%M:%S} · {slot} {e.mov} · {CLASS_LABELS[e.cls]}")
         self.dirty = True
         self._refresh_counts()
@@ -402,6 +419,30 @@ class MainWindow(QMainWindow):
     # ======================================================================
     # exportação
     # ======================================================================
+    def export_audit(self):
+        if not self.session.events and not self.session.undone:
+            QMessageBox.information(self, "Log de auditoria", "Ainda não há registros nesta sessão."); return
+        base = Path(self.session.file_path or self.session.video_path or "contagem")
+        default = str(base.with_name(base.stem + " - log de contagem.xlsx"))
+        path, _ = QFileDialog.getSaveFileName(self, "Salvar log de auditoria", default, "Planilha Excel (*.xlsx)")
+        if not path:
+            return
+        try:
+            n = export_log(self.session, path)
+        except PermissionError:
+            QMessageBox.warning(self, "Arquivo aberto", "Não consegui gravar. Feche o arquivo no Excel e tente de novo."); return
+        except Exception as e:
+            QMessageBox.critical(self, "Erro", repr(e)); return
+        box = QMessageBox(self)
+        box.setWindowTitle("Log de auditoria")
+        box.setText(f"{n['registros']} registros e {n['desfeitos']} desfeitos gravados.")
+        box.setInformativeText(path)
+        open_btn = box.addButton("Abrir", QMessageBox.ActionRole)
+        box.addButton("OK", QMessageBox.AcceptRole)
+        box.exec()
+        if box.clickedButton() is open_btn:
+            QDesktopServices.openUrl(QUrl.fromLocalFile(path))
+
     def export(self):
         if not self.session.counted_movements():
             QMessageBox.information(self, "Nada para exportar", "Ainda não há contagens nesta sessão."); return

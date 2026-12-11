@@ -34,7 +34,12 @@ próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são grav
    faltam são criadas a partir da primeira aba de movimento do arquivo. Nas próximas exportações o
    programa já sugere a mesma planilha.
 
-O programa guarda também o ponto do vídeo e a velocidade: ao abrir a contagem, retoma de onde parou.
+O programa guarda também o ponto do vídeo: ao abrir a contagem, retoma de onde parou (em 1×) e mostra o último
+veículo registrado.
+
+**Log de auditoria** gera uma planilha com cada toque (hora real, tempo do vídeo, intervalo, movimento,
+categoria, slot, tecla, quando foi registrado e por quem), o resumo de 15 min para conferir com o Calc. CCV
+e os registros desfeitos.
 O programa salva sozinho a cada 20 s (no `.ccv` da sessão ou, se ainda não salva, em
 `%APPDATA%\ContadorCCV\autosave.ccv`).
 

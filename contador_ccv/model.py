@@ -46,6 +46,11 @@ class Event:
     t_ms: int                 # posição no vídeo
     mov: str
     cls: str
+    slot: str = ""            # slot usado no toque (auditoria)
+    key: str = ""             # tecla pressionada
+    registered_at: str = ""   # data e hora do computador no toque
+    counter: str = ""         # quem contou
+    undone_at: str = ""       # preenchido quando o registro é desfeito
 
 
 @dataclass
@@ -76,6 +81,7 @@ class Session:
     slots: dict[str, str | None] = field(default_factory=lambda: {s: None for s in SLOTS})
     camera: Camera = field(default_factory=Camera)
     events: list[Event] = field(default_factory=list)
+    undone: list[Event] = field(default_factory=list)   # registros desfeitos (auditoria)
     duration_ms: int = 0
     last_position_ms: int = 0      # onde o vídeo estava ao salvar (retomada)
     playback_rate: float = 1.0     # velocidade em uso ao salvar
@@ -188,6 +194,7 @@ class Session:
         d.pop("app", None)
         d["movements"] = [Movement(**m) for m in d.get("movements", [])]
         d["events"] = [Event(**e) for e in d.get("events", [])]
+        d["undone"] = [Event(**e) for e in d.get("undone", [])]
         d["camera"] = Camera(**d.get("camera", {}))
         d["croqui_center"] = list(d.get("croqui_center", [0.5, 0.5]))
         slots = {s: None for s in SLOTS}

@@ -50,6 +50,9 @@ class MainWindow(QMainWindow):
         self.player.setVideoOutput(self.video)
         self.player.positionChanged.connect(self._on_position)
         self.player.durationChanged.connect(self._on_duration)
+        self.player.mediaStatusChanged.connect(self._on_media_status)
+        self._resume_ms = 0
+        self._saved_pos = -1
         self.player.playbackStateChanged.connect(self._on_state)
         self.player.errorOccurred.connect(lambda *_: self.status.showMessage("Erro no vídeo: " + self.player.errorString()))
 
@@ -167,6 +170,8 @@ class MainWindow(QMainWindow):
         self.croqui.set_session(s)
         self.croqui_bar.sync()
         self.dirty = False
+        self._resume_ms = s.last_position_ms
+        self._saved_pos = s.last_position_ms
         if s.video_path and Path(s.video_path).exists():
             self.player.setSource(QUrl.fromLocalFile(s.video_path))
             self.player.pause()
@@ -210,16 +215,27 @@ class MainWindow(QMainWindow):
             path, _ = QFileDialog.getSaveFileName(self, "Salvar contagem", path or base, SESSION_FILTER)
             if not path:
                 return False
+        self._capture_state()
         self.session.save(path)
         self.dirty = False
-        self.status.showMessage(f"Contagem salva em {path}", 5000)
+        self._saved_pos = self.session.last_position_ms
+        self.status.showMessage(f"Contagem salva em {path} (vídeo parado em {_hms(self.session.last_position_ms)})", 5000)
         self._refresh_info()
         return True
 
+    def _capture_state(self):
+        """Guarda na sessão a posição e a velocidade atuais do vídeo."""
+        if self.player.duration() > 0:
+            self.session.last_position_ms = int(self.player.position())
+            self.session.playback_rate = float(self.player.playbackRate())
+
     def _autosave(self):
-        if not self.dirty:
+        moved = self.player.duration() > 0 and abs(int(self.player.position()) - self._saved_pos) > 1000
+        if not self.dirty and not moved:
             return
         try:
+            self._capture_state()
+            self._saved_pos = self.session.last_position_ms
             if self.session.file_path:
                 self.session.save(self.session.file_path)
             else:
@@ -240,6 +256,13 @@ class MainWindow(QMainWindow):
 
     def closeEvent(self, e):
         if self._confirm_discard():
+            # grava onde o vídeo parou, mesmo sem contagens novas
+            if self.session.file_path and Path(self.session.file_path).exists():
+                try:
+                    self._capture_state()
+                    self.session.save(self.session.file_path)
+                except Exception:
+                    pass
             e.accept()
         else:
             e.ignore()
@@ -297,6 +320,14 @@ class MainWindow(QMainWindow):
 
     def _on_state(self, st):
         self.play_btn.setText("❚❚" if st == QMediaPlayer.PlayingState else "▶")
+
+    def _on_media_status(self, st):
+        if st in (QMediaPlayer.LoadedMedia, QMediaPlayer.BufferedMedia) and self._resume_ms > 0:
+            ms, self._resume_ms = self._resume_ms, 0
+            self.player.setPosition(ms)
+            self.set_speed(self.session.playback_rate or 1.0)
+            self.status.showMessage(
+                f"Retomando de onde parou: {self.session.clock_at(ms):%H:%M:%S} (vídeo {_hms(ms)})", 8000)
 
     def _on_duration(self, d):
         if d > 0:

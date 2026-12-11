@@ -77,6 +77,8 @@ class Session:
     camera: Camera = field(default_factory=Camera)
     events: list[Event] = field(default_factory=list)
     duration_ms: int = 0
+    last_position_ms: int = 0      # onde o vídeo estava ao salvar (retomada)
+    playback_rate: float = 1.0     # velocidade em uso ao salvar
     file_path: str = ""            # onde a sessão está salva (não gravado)
 
     # ---------- movimentos ----------

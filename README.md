@@ -34,6 +34,7 @@ próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são grav
    faltam são criadas a partir da primeira aba de movimento do arquivo. Nas próximas exportações o
    programa já sugere a mesma planilha.
 
+O programa guarda também o ponto do vídeo e a velocidade: ao abrir a contagem, retoma de onde parou.
 O programa salva sozinho a cada 20 s (no `.ccv` da sessão ou, se ainda não salva, em
 `%APPDATA%\ContadorCCV\autosave.ccv`).
 

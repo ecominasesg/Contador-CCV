@@ -1,7 +1,7 @@
 from __future__ import annotations
 
 import threading
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, Signal, QObject
 from PySide6.QtGui import QKeySequence, QDesktopServices, QAction
@@ -12,7 +12,7 @@ from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, Q
                                QComboBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QStatusBar)
 
 from .. import __version__, APP_NAME, updater
-from ..model import Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
+from ..model import find_moved, Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
 from ..keys import ProfileStore, config_dir
 from ..export_calc import export_session, ExportError
 from ..export_log import export_log
@@ -182,8 +182,32 @@ class MainWindow(QMainWindow):
             self.player.setSource(QUrl.fromLocalFile(s.video_path))
             self.player.pause()
         elif s.video_path:
-            QMessageBox.warning(self, "Vídeo não encontrado", f"Não encontrei o vídeo:\n{s.video_path}\n\nUse “Dados” para apontar o novo local.")
+            self._locate_video(s)
         self._refresh_all()
+
+    def _locate_video(self, s: Session):
+        name = Path(PureWindowsPath(s.video_path).name).name
+        r = QMessageBox.question(self, "Vídeo não encontrado",
+                                 f"Não encontrei o vídeo “{name}” neste computador.\n\nQuer indicar onde ele está?",
+                                 QMessageBox.Yes | QMessageBox.No, QMessageBox.Yes)
+        if r != QMessageBox.Yes:
+            return
+        p, _ = QFileDialog.getOpenFileName(self, f"Onde está {name}?",
+                                           str(Path(s.file_path).parent) if s.file_path else "", VIDEO_FILTER)
+        if not p:
+            return
+        s.video_path = p
+        # croqui e planilha: procura também a partir da pasta do vídeo
+        for k in ("croqui_path", "calc_path"):
+            cur = getattr(s, k)
+            if cur and not Path(cur).exists():
+                found = find_moved(cur, Path(p).parent)
+                if found:
+                    setattr(s, k, found)
+        self.player.setSource(QUrl.fromLocalFile(p))
+        self.player.pause()
+        self.croqui.rebuild()
+        self.dirty = True
 
     def new_session(self):
         if not self._confirm_discard():

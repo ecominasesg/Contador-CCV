@@ -80,7 +80,8 @@ dados de clientes). Alternativa: apontar `fonte` para um JSON numa pasta de rede
 A contagem fica inteira no arquivo `.ccv` (registros, movimentos, croqui, ponto do vídeo). Salve o `.ccv`
 na pasta do projeto (rede, OneDrive ou SharePoint sincronizado), junto com o vídeo e o croqui. Em outro
 computador, basta abrir o `.ccv`: o programa procura o vídeo, o croqui e a planilha pelo caminho relativo
-ao `.ccv`, mesmo que a pasta tenha outro endereço ali. Só uma pessoa por vez deve abrir cada `.ccv`.
+ao `.ccv` (outra letra de drive ou outro usuário não atrapalham, inclusive em arquivos salvos por versões antigas);
+se ainda assim não achar o vídeo, pede para indicá-lo uma vez e procura o croqui e a planilha a partir dele. Só uma pessoa por vez deve abrir cada `.ccv`.
 
 Ficam só no computador (`%APPDATA%\ContadorCCV`): perfis de teclas, cópias de segurança das planilhas e o
 salvamento automático de contagens que ainda não foram salvas com nome.

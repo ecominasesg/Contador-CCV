@@ -10,7 +10,7 @@ import os
 import re
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, time, timedelta
-from pathlib import Path
+from pathlib import Path, PureWindowsPath
 
 CLASSES = ["carro", "moto", "onibus", "caminhao"]
 CLASS_LABELS = {"carro": "Carro", "moto": "Moto", "onibus": "Ônibus", "caminhao": "Caminhão"}
@@ -221,20 +221,42 @@ class Session:
         rel = d.pop("relativos", {}) or {}
         s = cls.from_dict(d)
         s.file_path = str(path)
-        # arquivo não está no caminho gravado: procura pelo caminho relativo e, depois, na pasta do .ccv
+        # arquivo não está no caminho gravado (outra letra de drive, outro usuário): procura a partir do .ccv
         for k in ("video_path", "croqui_path", "calc_path"):
             cur = getattr(s, k)
-            if not cur or Path(cur).exists():
-                continue
-            cands = []
-            if rel.get(k):
-                cands.append(path.parent / rel[k])
-            cands.append(path.parent / Path(cur.replace("\\", "/")).name)
-            for c in cands:
-                if c.exists():
-                    setattr(s, k, str(c.resolve()))
-                    break
+            if cur and not Path(cur).exists():
+                found = find_moved(cur, path.parent, rel.get(k, ""))
+                if found:
+                    setattr(s, k, found)
         return s
+
+
+def find_moved(old: str, base: Path, rel: str = "") -> str | None:
+    """Acha um arquivo que mudou de lugar, usando a pasta do .ccv como referência.
+
+    1. caminho relativo gravado (a partir da 0.1.7);
+    2. o final do caminho antigo encaixado na pasta do .ccv ou em alguma pasta acima dela
+       (ex.: Z:\\Projetos\\X\\Videos\\v.m4v -> G:\\Projetos\\X\\Videos\\v.m4v);
+    3. o nome do arquivo na pasta do .ccv e nas subpastas (até 3 níveis).
+    """
+    if rel:
+        c = base / rel
+        if c.exists():
+            return str(c.resolve())
+    parts = [p for p in PureWindowsPath(old).parts[1:] if p not in ("\\", "/")]
+    if not parts:
+        return None
+    for anc in [base, *base.parents]:
+        for i in range(len(parts)):
+            c = anc.joinpath(*parts[i:])
+            if c.exists():
+                return str(c.resolve())
+    name = parts[-1]
+    for depth in range(4):
+        hits = list(base.glob("/".join(["*"] * depth + [name])))
+        if hits:
+            return str(hits[0].resolve())
+    return None
 
 
 def _rel(p: str, base: Path) -> str:

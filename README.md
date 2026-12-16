@@ -74,3 +74,13 @@ versão nova. A consulta ao GitHub sem senha só funciona com releases públicas
 repositório público ou crie um repositório público só para as releases (o código não contém
 dados de clientes). Alternativa: apontar `fonte` para um JSON numa pasta de rede ou SharePoint
 (`{"versao": "0.2.0", "url": "...exe"}`).
+
+## Retomar em outro computador
+
+A contagem fica inteira no arquivo `.ccv` (registros, movimentos, croqui, ponto do vídeo). Salve o `.ccv`
+na pasta do projeto (rede, OneDrive ou SharePoint sincronizado), junto com o vídeo e o croqui. Em outro
+computador, basta abrir o `.ccv`: o programa procura o vídeo, o croqui e a planilha pelo caminho relativo
+ao `.ccv`, mesmo que a pasta tenha outro endereço ali. Só uma pessoa por vez deve abrir cada `.ccv`.
+
+Ficam só no computador (`%APPDATA%\ContadorCCV`): perfis de teclas, cópias de segurança das planilhas e o
+salvamento automático de contagens que ainda não foram salvas com nome.

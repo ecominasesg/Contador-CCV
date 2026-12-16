@@ -6,6 +6,7 @@ Cada toque de tecla vira um Evento com o tempo do vídeo (ms). Tudo o mais
 from __future__ import annotations
 
 import json
+import os
 import re
 from dataclasses import dataclass, field, asdict
 from datetime import date, datetime, time, timedelta
@@ -205,16 +206,44 @@ class Session:
 
     def save(self, path: str | Path) -> None:
         path = Path(path)
+        d = self.to_dict()
+        # caminhos relativos ao .ccv: outra pessoa abre de outro computador (pasta de rede, OneDrive)
+        d["relativos"] = {k: _rel(getattr(self, k), path.parent) for k in ("video_path", "croqui_path", "calc_path")}
         tmp = path.with_suffix(path.suffix + ".tmp")
-        tmp.write_text(json.dumps(self.to_dict(), ensure_ascii=False, indent=1), encoding="utf-8")
+        tmp.write_text(json.dumps(d, ensure_ascii=False, indent=1), encoding="utf-8")
         tmp.replace(path)
         self.file_path = str(path)
 
     @classmethod
     def load(cls, path: str | Path) -> "Session":
-        s = cls.from_dict(json.loads(Path(path).read_text(encoding="utf-8")))
+        path = Path(path)
+        d = json.loads(path.read_text(encoding="utf-8"))
+        rel = d.pop("relativos", {}) or {}
+        s = cls.from_dict(d)
         s.file_path = str(path)
+        # arquivo não está no caminho gravado: procura pelo caminho relativo e, depois, na pasta do .ccv
+        for k in ("video_path", "croqui_path", "calc_path"):
+            cur = getattr(s, k)
+            if not cur or Path(cur).exists():
+                continue
+            cands = []
+            if rel.get(k):
+                cands.append(path.parent / rel[k])
+            cands.append(path.parent / Path(cur.replace("\\", "/")).name)
+            for c in cands:
+                if c.exists():
+                    setattr(s, k, str(c.resolve()))
+                    break
         return s
+
+
+def _rel(p: str, base: Path) -> str:
+    if not p:
+        return ""
+    try:
+        return os.path.relpath(p, base)
+    except ValueError:   # outro disco no Windows
+        return ""
 
 
 def normalize_code(code: str) -> str:

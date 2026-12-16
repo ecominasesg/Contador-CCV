@@ -25,14 +25,18 @@ próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são grav
    | E | J | K | L | Ç |
    | F | M | , | . | ; |
 
-   Espaço = play/pausa · ← → = 10 s · [ ] = velocidade · Ctrl+Z = desfaz o último registro.
+   Espaço = play/pausa · ← → = 10 s · [ ] = velocidade · Ctrl+Z = desfaz o último registro · Ctrl+Y = refaz.
    Tudo pode ser trocado em **Configurar teclas**, com um perfil por contador.
 5. Terminada a passada, marque os movimentos como contados (✓), troque os slots e volte o vídeo
    para contar os seguintes. Tudo fica no mesmo arquivo `.ccv`.
-6. **Exportar Calc. CCV** → escolha a planilha do projeto; as abas são gravadas nela mesmo (com uma
-   cópia `(antes da exportação)` guardada antes). Abas que já existem são atualizadas; as que
-   faltam são criadas a partir da primeira aba de movimento do arquivo. Nas próximas exportações o
-   programa já sugere a mesma planilha.
+6. **Exportar Calc. CCV** → escolha a planilha do projeto. Ela é atualizada no próprio arquivo, sem
+   cópias na pasta: abas que já existem são atualizadas e as que faltam são criadas na posição certa
+   (depois da aba "Interseção NN"). As abas novas copiam a aba **Modelo** (pode ficar oculta); sem ela,
+   copiam a primeira aba de movimento do arquivo. Por segurança, o programa guarda as 20 últimas
+   versões anteriores em `%APPDATA%\ContadorCCV\copias_planilhas`.
+
+   Planilha inicial de um projeto: capa + abas "Interseção NN" + aba oculta "Modelo".
+   `tools/criar_modelo.py` gera uma a partir de um Calc. CCV antigo.
 
 O programa guarda também o ponto do vídeo: ao abrir a contagem, retoma de onde parou (em 1×) e mostra o último
 veículo registrado.

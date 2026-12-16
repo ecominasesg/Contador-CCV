@@ -32,6 +32,7 @@ DEFAULT_CONTROLS = {
     "slower": "[",
     "faster": "]",
     "undo": "Ctrl+Z",
+    "redo": "Ctrl+Y",
 }
 CONTROL_LABELS = {
     "play_pause": "Play / pausa",
@@ -40,6 +41,7 @@ CONTROL_LABELS = {
     "slower": "Velocidade −",
     "faster": "Velocidade +",
     "undo": "Desfazer último",
+    "redo": "Refazer",
 }
 
 

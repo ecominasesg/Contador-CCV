@@ -55,6 +55,7 @@ class MainWindow(QMainWindow):
         self.player.mediaStatusChanged.connect(self._on_media_status)
         self._resume_ms = 0
         self._saved_pos = -1
+        self.redo_stack: list = []
         self.player.playbackStateChanged.connect(self._on_state)
         self.player.errorOccurred.connect(lambda *_: self.status.showMessage("Erro no vídeo: " + self.player.errorString()))
 
@@ -174,6 +175,7 @@ class MainWindow(QMainWindow):
         self.dirty = False
         self._resume_ms = s.last_position_ms
         self._saved_pos = s.last_position_ms
+        self.redo_stack = []
         self.set_speed(1.0)
         self._show_last()
         if s.video_path and Path(s.video_path).exists():
@@ -366,7 +368,7 @@ class MainWindow(QMainWindow):
         ctrl = {k: v.upper() for k, v in self.store.profile.controls.items()}
         actions = {"play_pause": self.toggle_play, "back": lambda: self.skip(-10000),
                    "forward": lambda: self.skip(10000), "slower": lambda: self.change_speed(-1),
-                   "faster": lambda: self.change_speed(1), "undo": self.undo}
+                   "faster": lambda: self.change_speed(1), "undo": self.undo, "redo": self.redo}
         for k, fn in actions.items():
             if seq and seq == ctrl.get(k):
                 fn(); return True
@@ -390,6 +392,7 @@ class MainWindow(QMainWindow):
         self.session.events.append(Event(pos, code, cls, slot=slot, key=text,
                                          registered_at=datetime.now().isoformat(timespec="seconds"),
                                          counter=self.session.counter_name or self.store.current))
+        self.redo_stack.clear()   # registro novo: não há mais o que refazer
         self.slots_panel.flash(slot, CLASSES.index(cls))
         self._show_last()
         self.dirty = True
@@ -403,7 +406,7 @@ class MainWindow(QMainWindow):
         e = self.session.events[-1]
         slot = e.slot or self.session.slot_of(e.mov) or ""
         self.last_lbl.setText(f"Último: {self.session.clock_at(e.t_ms):%H:%M:%S} · {slot} {e.mov} · "
-                              f"{CLASS_LABELS[e.cls]} — Ctrl+Z desfaz")
+                              f"{CLASS_LABELS[e.cls]} — Ctrl+Z desfaz · Ctrl+Y refaz")
 
     def undo(self):
         if not self.session.events:
@@ -411,8 +414,23 @@ class MainWindow(QMainWindow):
         e = self.session.events.pop()
         e.undone_at = datetime.now().isoformat(timespec="seconds")
         self.session.undone.append(e)
+        self.redo_stack.append(e)
         slot = e.slot or self.session.slot_of(e.mov) or ""
         self.last_lbl.setText(f"Desfeito: {self.session.clock_at(e.t_ms):%H:%M:%S} · {slot} {e.mov} · {CLASS_LABELS[e.cls]}")
+        self.dirty = True
+        self._refresh_counts()
+
+    def redo(self):
+        if not self.redo_stack:
+            self.status.showMessage("Nada para refazer.", 3000)
+            return
+        e = self.redo_stack.pop()
+        if e in self.session.undone:
+            self.session.undone.remove(e)   # o desfazer foi anulado
+        e.undone_at = ""
+        self.session.events.append(e)
+        self._show_last()
+        self.last_lbl.setText(self.last_lbl.text().replace("Último:", "Refeito:"))
         self.dirty = True
         self._refresh_counts()
 
@@ -451,7 +469,7 @@ class MainWindow(QMainWindow):
             box = QMessageBox(self)
             box.setWindowTitle("Exportar para o Calc. CCV")
             box.setText(f"Gravar as contagens na planilha\n{Path(target).name}?")
-            box.setInformativeText("Antes de gravar, uma cópia de segurança da planilha é guardada na mesma pasta.")
+            box.setInformativeText("A planilha é atualizada no próprio arquivo, com as abas novas incluídas.")
             same = box.addButton("Gravar", QMessageBox.AcceptRole)
             other = box.addButton("Escolher outra planilha…", QMessageBox.ActionRole)
             box.addButton("Cancelar", QMessageBox.RejectRole)

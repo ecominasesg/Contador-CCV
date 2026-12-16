@@ -175,19 +175,42 @@ def _prepare_clone(model_root):
     return root
 
 
+def backup_dir() -> Path:
+    from .keys import config_dir
+    d = config_dir() / "copias_planilhas"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _backup(path: Path, keep: int = 20) -> None:
+    """Cópia de segurança fora da pasta do projeto (%APPDATA%/ContadorCCV/copias_planilhas)."""
+    from datetime import datetime as _dt
+    d = backup_dir()
+    shutil.copy2(path, d / f"{path.stem} {_dt.now():%Y-%m-%d %H%M%S}{path.suffix}")
+    olds = sorted(d.glob("*.xlsx"), key=lambda p: p.stat().st_mtime)
+    for p in olds[:-keep]:
+        try:
+            p.unlink()
+        except OSError:
+            pass
+
+
 def export_session(session: Session, workbook_in: str | Path, workbook_out: str | Path,
                    backup: bool = True) -> dict:
     """Grava a sessão na planilha. Retorna resumo {'atualizadas': [...], 'criadas': [...]}."""
     workbook_in, workbook_out = Path(workbook_in), Path(workbook_out)
     if backup and workbook_out.exists():
-        shutil.copy2(workbook_out, workbook_out.with_name(workbook_out.stem + " (antes da exportação)" + workbook_out.suffix))
+        _backup(workbook_out)
 
     pkg = Package(workbook_in)
     wb, rels, sheets = _sheet_map(pkg)
     by_name = {s["name"]: s for s in sheets}
-    model = next((s for s in sheets if MOV_SHEET_RE.match(s["name"])), None)
+    # modelo: aba "Modelo" (pode ficar oculta) ou, na falta dela, a primeira aba de movimento
+    model = next((s for s in sheets if s["name"].strip().lower().startswith("modelo")), None) \
+        or next((s for s in sheets if MOV_SHEET_RE.match(s["name"])), None)
     if model is None:
-        raise ExportError("A planilha não tem nenhuma aba de movimento (ex.: 1.1-2) para servir de modelo.")
+        raise ExportError("A planilha não tem a aba “Modelo” nem nenhuma aba de movimento (ex.: 1.1-2) "
+                          "para servir de modelo às abas novas.")
 
     survey = date.fromisoformat(session.survey_date) if session.survey_date else None
     counts = session.counts()

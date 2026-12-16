@@ -31,17 +31,25 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          $rel = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest | ConvertFrom-Json
-          $asset = $rel.assets | Where-Object { $_.name -match '^ffmpeg-n\d+\.\d+-latest-win64-gpl-shared-[\d.]+\.zip$' } |
+          $url = $null
+          try {
+            $rels = gh api "repos/BtbN/FFmpeg-Builds/releases?per_page=10" | ConvertFrom-Json
+            foreach ($r in $rels) {
+              $a = $r.assets | Where-Object { $_.name -match 'win64-gpl-shared' -and $_.name -notmatch 'lgpl' -and $_.name -match '\.zip$' } |
                    Sort-Object name -Descending | Select-Object -First 1
-          if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -eq 'ffmpeg-master-latest-win64-gpl-shared.zip' } }
-          Write-Host "FFmpeg: $($asset.name)"
-          Invoke-WebRequest $asset.browser_download_url -OutFile ff.zip
+              if ($a) { $url = $a.browser_download_url; break }
+            }
+          } catch { Write-Host "BtbN indisponível: $_" }
+          if (-not $url) { $url = "https://www.gyan.dev/ffmpeg/builds/ffmpeg-release-essentials.zip" }
+          Write-Host "FFmpeg de: $url"
+          Invoke-WebRequest $url -OutFile ff.zip
           Expand-Archive ff.zip -DestinationPath fftmp
           New-Item -ItemType Directory -Force ffmpeg | Out-Null
           Copy-Item fftmp\*\bin\* ffmpeg\
-          Copy-Item fftmp\*\LICENSE.txt ffmpeg\ -ErrorAction SilentlyContinue
+          Copy-Item fftmp\*\LICENSE* ffmpeg\ -ErrorAction SilentlyContinue
+          if (-not (Test-Path ffmpeg\ffmpeg.exe) -or -not (Test-Path ffmpeg\ffprobe.exe)) { throw "ffmpeg.exe/ffprobe.exe não encontrados" }
           .\ffmpeg\ffmpeg.exe -hide_banner -version | Select-Object -First 1
+          .\ffmpeg\ffmpeg.exe -hide_banner -encoders | Select-String libx264
       - name: Executável
         run: pyinstaller --noconfirm ContadorCCV.spec
       - name: Instalador

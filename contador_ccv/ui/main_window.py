@@ -85,7 +85,7 @@ class MainWindow(QMainWindow):
         t = QLabel(APP_NAME); t.setStyleSheet("font-weight:700; font-size:16px"); h.addWidget(t)
         self.info = QLabel(); self.info.setObjectName("muted"); h.addWidget(self.info, 1)
         self.update_btn = QPushButton(); self.update_btn.setObjectName("update"); self.update_btn.hide(); h.addWidget(self.update_btn)
-        for txt, fn in (("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
+        for txt, fn in (("Preparar vídeo", self.prepare_video), ("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
                         ("Dados", self.edit_session), ("Log de auditoria", self.export_audit)):
             b = QPushButton(txt); b.clicked.connect(fn); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
         exp = QPushButton("Exportar Calc. CCV"); exp.setObjectName("primary"); exp.clicked.connect(self.export)
@@ -212,6 +212,25 @@ class MainWindow(QMainWindow):
         self.player.pause()
         self.croqui.rebuild()
         self.dirty = True
+
+    def prepare_video(self):
+        from .prep_dialog import PrepDialog
+        self._prep = PrepDialog(self)
+        self._prep.start_counting.connect(self.new_session_from_video)
+        self._prep.show()
+
+    def new_session_from_video(self, video: str, start: str, day: str):
+        if not self._confirm_discard():
+            return
+        h = int(start[:2])
+        s = Session(video_path=video, start_time=start, survey_date=day,
+                    period="Manhã" if h < 12 else ("Tarde" if 12 <= h < 20 else "Outro"))
+        d = SessionDialog(s, self)
+        d.setWindowTitle("Nova contagem")
+        if d.exec():
+            self.set_session(d.session)
+            self.dirty = True
+            self.save_session(ask=True)
 
     def new_session(self):
         if not self._confirm_discard():

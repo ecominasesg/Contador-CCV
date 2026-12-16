@@ -26,6 +26,22 @@ jobs:
         run: |
           V=$(python -c "import contador_ccv; print(contador_ccv.__version__)")
           echo "version=$V" >> $GITHUB_OUTPUT
+      - name: FFmpeg (preparo de vídeo)
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $rel = gh api repos/BtbN/FFmpeg-Builds/releases/tags/latest | ConvertFrom-Json
+          $asset = $rel.assets | Where-Object { $_.name -match '^ffmpeg-n\d+\.\d+-latest-win64-gpl-shared-[\d.]+\.zip$' } |
+                   Sort-Object name -Descending | Select-Object -First 1
+          if (-not $asset) { $asset = $rel.assets | Where-Object { $_.name -eq 'ffmpeg-master-latest-win64-gpl-shared.zip' } }
+          Write-Host "FFmpeg: $($asset.name)"
+          Invoke-WebRequest $asset.browser_download_url -OutFile ff.zip
+          Expand-Archive ff.zip -DestinationPath fftmp
+          New-Item -ItemType Directory -Force ffmpeg | Out-Null
+          Copy-Item fftmp\*\bin\* ffmpeg\
+          Copy-Item fftmp\*\LICENSE.txt ffmpeg\ -ErrorAction SilentlyContinue
+          .\ffmpeg\ffmpeg.exe -hide_banner -version | Select-Object -First 1
       - name: Executável
         run: pyinstaller --noconfirm ContadorCCV.spec
       - name: Instalador

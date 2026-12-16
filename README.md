@@ -5,6 +5,20 @@ O vídeo é assistido dentro do programa, cada veículo é registrado por tecla 
 próprio vídeo (hora do 1º quadro + posição). No fim, as contagens são gravadas na planilha
 **Calc. CCV** do projeto, uma aba por movimento (`interseção.origem-destino`, ex.: `3.1-3`).
 
+## Preparar vídeo (arquivos da câmera → período de contagem)
+
+**Preparar vídeo** une os arquivos da câmera (ex.: `M2U00031.MPG`, `M2U00032.MPG`…), corta o período
+exato e grava um MP4 leve (H.264, ~0,6 GB por 3 h em vez de ~12 GB do MPEG-2 original):
+
+1. Adicione os arquivos (ou a pasta); eles entram em ordem pelo nome. Arquivos com defeito aparecem em
+   vermelho logo aqui, antes de gerar.
+2. Pare no quadro em que o celular aparece, digite a hora mostrada e clique em **Usar este quadro**.
+3. Informe data, início (06:00 ou 16:00 já sugeridos) e duração (3 h). **Ver início/Ver fim** confere o corte.
+4. Escolha pasta, nome e qualidade e clique em **Gerar vídeo**. No fim, **Começar contagem com este
+   vídeo** já abre a contagem com a hora de início certa.
+
+O vídeo final guarda nos metadados de onde veio (arquivos de origem e acerto do relógio).
+
 ## Como usar
 
 1. **Nova** → preencha projeto, nº da interseção, data, período (Manhã = 06:00, Tarde = 16:00,

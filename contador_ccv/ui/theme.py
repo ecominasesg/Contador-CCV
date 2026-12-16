@@ -47,6 +47,12 @@ QLineEdit, QSpinBox, QTimeEdit, QDateEdit, QComboBox, QPlainTextEdit {{
   background: {INSET}; border: 1px solid {BORDER}; border-radius: 6px; padding: 5px 8px; }}
 QComboBox QAbstractItemView {{ background: {INSET}; selection-background-color: {LINE}; }}
 QTableWidget {{ background: {INSET}; border: 0; border-radius: 8px; gridline-color: {BG}; }}
+QListWidget {{ background: {INSET}; border: 1px solid {BORDER}; border-radius: 6px; }}
+QListWidget::item {{ padding: 4px 6px; }}
+QListWidget::item:selected {{ background: {LINE}; color: {TEXT}; }}
+QProgressBar {{ background: {INSET}; border: 1px solid {BORDER}; border-radius: 6px; text-align: center; height: 20px; }}
+QProgressBar::chunk {{ background: #2F7D5B; border-radius: 6px; }}
+QCheckBox::indicator {{ width: 16px; height: 16px; }}
 QHeaderView::section {{ background: {INSET}; color: {MUTED}; border: 0; padding: 4px; }}
 QMenu {{ background: {PANEL}; border: 1px solid {BORDER}; }}
 QMenu::item:selected {{ background: {LINE}; }}

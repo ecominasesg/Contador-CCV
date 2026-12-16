@@ -39,7 +39,21 @@ def _source() -> str | None:
 
 
 def _ver(v: str) -> tuple:
-    return tuple(int(x) for x in v.lstrip("vV").split(".") if x.isdigit())
+    import re as _re
+    return tuple(int(x) for x in _re.findall(r"\d+", v))   # aceita v0.2.1, v.0.2.1, 0.2.1
+
+
+def log_path() -> Path:
+    return config_dir() / "atualizacao.log"
+
+
+def log(msg: str) -> None:
+    from datetime import datetime
+    try:
+        with open(log_path(), "a", encoding="utf-8") as f:
+            f.write(f"{datetime.now():%Y-%m-%d %H:%M:%S}  {msg}\n")
+    except OSError:
+        pass
 
 
 def check(timeout: float = 6.0) -> dict | None:
@@ -54,7 +68,8 @@ def check(timeout: float = 6.0) -> dict | None:
                                          headers={"Accept": "application/vnd.github+json", "User-Agent": "ContadorCCV"})
             with urllib.request.urlopen(req, timeout=timeout) as r:
                 d = json.load(r)
-            info = {"versao": d.get("tag_name", ""), "url": d.get("html_url", ""), "notas": d.get("body", "")}
+            info = {"versao": d.get("tag_name", ""), "url": d.get("html_url", ""), "notas": d.get("body", ""),
+                    "pagina": d.get("html_url", "")}
             for a in d.get("assets", []):
                 if a.get("name", "").lower().endswith(".exe"):
                     info["url"] = a.get("browser_download_url", info["url"])
@@ -65,12 +80,13 @@ def check(timeout: float = 6.0) -> dict | None:
             info = json.loads(Path(src).read_text(encoding="utf-8"))
         if info.get("versao") and _ver(info["versao"]) > _ver(__version__):
             return info
-    except Exception:
+    except Exception as e:
+        log(f"Falha ao consultar atualização ({src}): {e!r}")
         return None
     return None
 
 
-def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path:
+def download(url: str, dest: Path, progress=None, timeout: float = 60.0) -> Path:
     """Baixa o instalador; progress(baixados, total) é chamado durante o download."""
     req = urllib.request.Request(url, headers={"User-Agent": "ContadorCCV", "Accept": "application/octet-stream"})
     tmp = dest.with_suffix(dest.suffix + ".part")

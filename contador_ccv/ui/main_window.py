@@ -604,6 +604,40 @@ class MainWindow(QMainWindow):
             pass
         self.update_btn.clicked.connect(self._apply_update)
 
+    def _download_qt(self, url: str, dest: Path, dlg) -> str:
+        """Baixa pelo Qt (usa o proxy e os certificados do Windows). Retorna "" se deu certo."""
+        from PySide6.QtNetwork import QNetworkAccessManager, QNetworkRequest, QNetworkReply
+        nam = QNetworkAccessManager(self)
+        req = QNetworkRequest(QUrl(url))
+        req.setAttribute(QNetworkRequest.RedirectPolicyAttribute, QNetworkRequest.NoLessSafeRedirectPolicy)
+        req.setRawHeader(b"User-Agent", b"ContadorCCV")
+        req.setTransferTimeout(60000)
+        tmp = dest.with_suffix(dest.suffix + ".part")
+        try:
+            fh = open(tmp, "wb")
+        except OSError as e:
+            return f"não consegui gravar em {tmp}: {e}"
+        reply = nam.get(req)
+        reply.readyRead.connect(lambda: fh.write(bytes(reply.readAll())))
+        reply.downloadProgress.connect(lambda d, t: dlg.setValue(min(int(d * 100 / t), 99) if t > 0 else 0))
+        while not reply.isFinished():
+            QApplication.processEvents()
+            if dlg.wasCanceled():
+                reply.abort(); fh.close(); tmp.unlink(missing_ok=True)
+                return "cancelado"
+            time.sleep(0.02)
+        fh.write(bytes(reply.readAll())); fh.close()
+        code = reply.attribute(QNetworkRequest.HttpStatusCodeAttribute)
+        if reply.error() != QNetworkReply.NoError or (code and int(code) >= 400):
+            msg = f"{reply.errorString()} (HTTP {code})"
+            tmp.unlink(missing_ok=True)
+            return msg
+        if tmp.stat().st_size < 1_000_000:
+            tmp.unlink(missing_ok=True)
+            return "arquivo baixado incompleto"
+        tmp.replace(dest)
+        return ""
+
     def _apply_update(self):
         info = self.update_info
         url = info.get("url", "")
@@ -620,27 +654,39 @@ class MainWindow(QMainWindow):
         dlg = QProgressDialog(f"Baixando a versão {info.get('versao')}…", "Cancelar", 0, 100, self)
         dlg.setWindowTitle("Atualização"); dlg.setWindowModality(Qt.WindowModal); dlg.setMinimumDuration(0)
         dlg.setValue(0)
-        dest = Path(tempfile.gettempdir()) / Path(url).name
-        state = {"done": False, "err": None, "pct": 0}
+        dest = Path(tempfile.gettempdir()) / Path(QUrl(url).path()).name
+        err = self._download_qt(url, dest, dlg)
+        if err == "cancelado":
+            return
+        if err:
+            # segunda tentativa, por outro caminho de rede
+            updater.log(f"Qt falhou ({err}); tentando urllib")
+            state = {"done": False, "err": None, "pct": 0}
 
-        def work():
-            try:
-                updater.download(url, dest, lambda d, t: state.__setitem__("pct", int(d * 100 / t) if t else 0))
-            except Exception as e:
-                state["err"] = e
-            state["done"] = True
-        threading.Thread(target=work, daemon=True).start()
-        while not state["done"]:
-            QApplication.processEvents()
-            dlg.setValue(min(state["pct"], 99))
-            if dlg.wasCanceled():
-                return
-            time.sleep(0.05)
+            def work():
+                try:
+                    updater.download(url, dest, lambda d, t: state.__setitem__("pct", int(d * 100 / t) if t else 0),
+                                     timeout=60)
+                except Exception as e:
+                    state["err"] = e
+                state["done"] = True
+            threading.Thread(target=work, daemon=True).start()
+            while not state["done"]:
+                QApplication.processEvents(); dlg.setValue(min(state["pct"], 99))
+                if dlg.wasCanceled():
+                    return
+                time.sleep(0.05)
+            err = f"{err} / {state['err']}" if state["err"] else ""
         dlg.close()
-        if state["err"]:
+        if err:
+            updater.log(f"Falha no download de {url}: {err}")
+            page = info.get("pagina") or "https://github.com/ecominasesg/Contador-CCV/releases/latest"
             QMessageBox.warning(self, "Atualização",
-                                f"Não consegui baixar a atualização:\n{state['err']}\n\nO navegador vai abrir para baixar manualmente.")
-            QDesktopServices.openUrl(QUrl(url))
+                                f"Não consegui baixar a atualização automaticamente.\n\nDetalhe: {err}\n\n"
+                                "A página da versão vai abrir no navegador. Baixe o instalador e, se o navegador "
+                                "bloquear, abra Downloads → ••• → Manter → Mostrar mais → Manter mesmo assim.\n\n"
+                                f"O detalhe do erro ficou salvo em {updater.log_path()}.")
+            QDesktopServices.openUrl(QUrl(page))
             if was_playing:
                 self.player.play()
             return

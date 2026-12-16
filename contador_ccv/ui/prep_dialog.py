@@ -15,6 +15,7 @@ from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QGridLayout, Q
 
 from .. import __version__
 from ..video_prep import (SourceFile, PrepPlan, probe, natural_key, build_command, parse_progress, hms,
+                          check_output, describe_check,
                           QUALITY, ffmpeg_path)
 from . import theme
 
@@ -403,9 +404,31 @@ class PrepDialog(QDialog):
         size = Path(self.out_path).stat().st_size / 1e9
         mins = (time.time() - self._t0) / 60
         self.eta.setText(f"Pronto: {Path(self.out_path).name} ({size:.2f} GB) em {mins:.0f} min.")
+        self.eta.setText("Conferindo o vídeo gerado quadro a quadro...")
+        QApplication.setOverrideCursor(Qt.WaitCursor)
+        try:
+            chk = check_output(self.out_path)
+        finally:
+            QApplication.restoreOverrideCursor()
+        report = describe_check(chk, self.plan.start_clock_s)
+        try:  # relatório ao lado do vídeo, para quem for contar depois
+            Path(self.out_path).with_suffix(".conferencia.txt").write_text(
+                ("OK — vídeo contínuo.\n" if chk.ok else "ATENÇÃO — vídeo com problema.\n") + report + "\n",
+                encoding="utf-8")
+        except OSError:
+            pass
+        self.eta.setText(f"Pronto: {Path(self.out_path).name} ({size:.2f} GB) em {mins:.0f} min." +
+                         ("" if chk.ok else " ATENÇÃO: trechos sem imagem."))
         box = QMessageBox(self)
-        box.setWindowTitle("Vídeo pronto")
-        box.setText(f"{Path(self.out_path).name}\n{size:.2f} GB")
+        if chk.ok:
+            box.setWindowTitle("Vídeo pronto")
+            box.setText(f"{Path(self.out_path).name}\n{size:.2f} GB\n\n{report}")
+        else:
+            box.setIcon(QMessageBox.Warning)
+            box.setWindowTitle("Vídeo pronto, mas com falhas")
+            box.setText(f"{Path(self.out_path).name}\n\n{report}\n\n"
+                        "Nesses trechos o player mostra o último quadro parado. Confira os arquivos da câmera "
+                        "antes de mandar para contagem.")
         count = box.addButton("Começar contagem com este vídeo", QMessageBox.AcceptRole)
         folder = box.addButton("Abrir pasta", QMessageBox.ActionRole)
         box.addButton("Fechar", QMessageBox.RejectRole)

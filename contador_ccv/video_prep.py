@@ -58,6 +58,7 @@ class SourceFile:
     duration_ms: int = 0
     width: int = 0
     height: int = 0
+    start_ms: int | None = None   # 1ª marcação de tempo do arquivo (para saber se a câmera continua o relógio)
     error: str = ""
 
     @property
@@ -78,7 +79,12 @@ def probe(path: str) -> SourceFile:
             sf.error = "sem imagem de vídeo (arquivo danificado ou de outro tipo)"
             return sf
         sf.width, sf.height = int(streams[0].get("width", 0)), int(streams[0].get("height", 0))
-        dur = float((d.get("format") or {}).get("duration") or 0)
+        fmt = d.get("format") or {}
+        try:
+            sf.start_ms = int(round(float(fmt["start_time"]) * 1000))
+        except (KeyError, TypeError, ValueError):
+            sf.start_ms = None
+        dur = float(fmt.get("duration") or 0)
         if dur <= 0:
             sf.error = "não foi possível ler a duração"
         sf.duration_ms = int(round(dur * 1000))
@@ -152,6 +158,20 @@ def hms(s: float) -> str:
     return f"{s // 3600:02d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+MPEG_PS = {".mpg", ".mpeg", ".vob", ".mod", ".m2p"}
+
+
+def continuous_timestamps(files: list[SourceFile], tol_ms: int = 2000) -> bool:
+    """True quando os arquivos são pedaços de uma mesma gravação MPEG cujo relógio interno continua
+    de um arquivo para o outro (caso das câmeras M2U000xx.MPG). Nesse caso eles são lidos como um
+    único fluxo (protocolo concat), que é o jeito correto para esse formato."""
+    if len(files) < 2:
+        return False
+    if any(Path(f.path).suffix.lower() not in MPEG_PS or f.start_ms is None or f.error for f in files):
+        return False
+    return all(abs(b.start_ms - (a.start_ms + a.duration_ms)) <= tol_ms for a, b in zip(files, files[1:]))
+
+
 def build_command(plan: PrepPlan, out_path: str, quality: str = "Padrão", keep_audio: bool = False,
                   meta: dict | None = None) -> tuple[list[str], str]:
     """Comando do ffmpeg e o arquivo de lista (concat) que ele usa."""
@@ -161,16 +181,21 @@ def build_command(plan: PrepPlan, out_path: str, quality: str = "Padrão", keep_
     i1, _ = plan.locate(max(b - 1, 0))
     used = plan.files[i0:i1 + 1]
     lst = Path(tempfile.gettempdir()) / f"contador_ccv_lista_{os.getpid()}.txt"
-    with open(lst, "w", encoding="utf-8") as f:
-        f.write("ffconcat version 1.0\n")
-        for sf in used:
-            p = sf.path.replace("'", "'\\''")
-            f.write(f"file '{p}'\nduration {sf.duration_ms / 1000:.3f}\n")
     crf = QUALITY.get(quality, QUALITY["Padrão"])[0]
-    cmd = [ffmpeg_path(), "-hide_banner", "-nostdin", "-y",
-           "-fflags", "+genpts+discardcorrupt", "-err_detect", "ignore_err",
-           "-f", "concat", "-safe", "0", "-i", str(lst),
-           "-ss", f"{p0 / 1000:.3f}", "-t", f"{(b - a) / 1000:.3f}",
+    cmd = [ffmpeg_path(), "-hide_banner", "-nostdin", "-y", "-fflags", "+genpts+discardcorrupt"]
+    if continuous_timestamps(used):
+        # Pedaços de uma mesma gravação: lê tudo como um fluxo só. O concat "demuxer" (lista) reajusta o
+        # relógio de cada arquivo e, com essas câmeras, chegou a descartar arquivos inteiros em silêncio.
+        lst.write_text("", encoding="utf-8")
+        cmd += ["-i", "concat:" + "|".join(sf.path for sf in used)]
+    else:
+        with open(lst, "w", encoding="utf-8") as f:
+            f.write("ffconcat version 1.0\n")
+            for sf in used:
+                p = sf.path.replace("'", "'\\''")
+                f.write(f"file '{p}'\nduration {sf.duration_ms / 1000:.3f}\n")
+        cmd += ["-err_detect", "ignore_err", "-f", "concat", "-safe", "0", "-i", str(lst)]
+    cmd += ["-ss", f"{p0 / 1000:.3f}", "-t", f"{(b - a) / 1000:.3f}",
            "-map", "0:v:0", "-vf", "yadif=0:-1:1",
            "-c:v", "libx264", "-preset", "veryfast", "-crf", str(crf), "-pix_fmt", "yuv420p"]
     if keep_audio:
@@ -191,3 +216,54 @@ def parse_progress(line: str) -> int | None:
         except ValueError:
             return None
     return None
+
+
+@dataclass
+class OutputCheck:
+    duration_s: float = 0.0
+    content_s: float = 0.0                     # tempo que tem imagem de verdade
+    gaps: list[tuple[float, float]] = field(default_factory=list)   # (início, duração) em s no vídeo
+    error: str = ""
+
+    @property
+    def ok(self) -> bool:
+        return not self.error and not self.gaps
+
+
+def check_output(path: str, min_gap_s: float = 1.0) -> OutputCheck:
+    """Confere o vídeo gerado quadro a quadro: acha trechos sem imagem (o player mostra o último
+    quadro parado) e mede quanto do vídeo tem imagem."""
+    chk = OutputCheck()
+    try:
+        out = subprocess.run([ffprobe_path(), "-v", "error", "-select_streams", "v:0",
+                              "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", path],
+                             capture_output=True, text=True, timeout=1800, **_no_window())
+        ts, fd = [], []
+        for line in out.stdout.splitlines():
+            parts = line.split(",")
+            try:
+                ts.append(float(parts[0]))
+                fd.append(float(parts[1]) if len(parts) > 1 and parts[1] not in ("", "N/A") else 0.0)
+            except ValueError:
+                pass
+        if not ts:
+            chk.error = "não foi possível ler os quadros do vídeo gerado"
+            return chk
+        order = sorted(range(len(ts)), key=ts.__getitem__)
+        ts = [ts[i] for i in order]
+        frame = sorted(x for x in fd if x > 0)[len([x for x in fd if x > 0]) // 2] if any(fd) else 1001 / 30000
+        chk.duration_s = ts[-1] - ts[0] + frame
+        chk.content_s = len(ts) * frame
+        chk.gaps = [(a + frame, b - a - frame) for a, b in zip(ts, ts[1:]) if b - a - frame >= min_gap_s]
+    except Exception as e:
+        chk.error = f"erro ao conferir: {e}"
+    return chk
+
+
+def describe_check(chk: OutputCheck, start_clock_s: int) -> str:
+    if chk.error:
+        return chk.error
+    lines = [f"Trecho sem imagem: {hms(start_clock_s + a)} a {hms(start_clock_s + a + g)} ({_mmss(int(g * 1000))})"
+             for a, g in chk.gaps]
+    lines.append(f"Imagem real: {_mmss(int(chk.content_s * 1000))} de {_mmss(int(chk.duration_s * 1000))}.")
+    return "\n".join(lines)

@@ -11,13 +11,15 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QVBoxLayout, QGridLayout, QLabel, QPushButton, QListWidget,
                                QListWidgetItem, QFileDialog, QTimeEdit, QDateEdit, QLineEdit, QComboBox,
-                               QCheckBox, QProgressBar, QSlider, QMessageBox, QWidget, QApplication, QFrame)
+                               QCheckBox, QProgressBar, QSlider, QMessageBox, QWidget, QApplication, QFrame,
+                               QScrollArea)
 
 from .. import __version__
 from ..video_prep import (SourceFile, PrepPlan, probe, natural_key, build_command, parse_progress, hms,
                           check_output, describe_check,
                           QUALITY, ffmpeg_path)
 from . import theme
+from .widgets import TimeField
 
 CAMERA_FILTER = "Vídeos da câmera (*.mpg *.mpeg *.mts *.m2ts *.mp4 *.mov *.avi *.vob *.ts *.mod *.tod);;Todos os arquivos (*)"
 
@@ -49,12 +51,19 @@ class PrepDialog(QDialog):
         super().__init__(parent)
         self.setWindowTitle("Preparar vídeo da filmagem")
         self.resize(1280, 780)
+        scr = QApplication.primaryScreen()
+        if scr:  # não passar da tela (notebook)
+            av = scr.availableGeometry(); self.resize(min(1280, av.width() - 40), min(780, av.height() - 60))
         self.settings = QSettings("Ecominas", "ContadorCCV")
         self.plan = PrepPlan()
         self.proc: QProcess | None = None
         self.out_path = ""
         self.cur = -1
         self.synced = False
+        # para a montagem guiada
+        self.sync_count = 0
+        self.seen_cut: set[int] = set()
+        self.gen_done = 0
 
         root = QHBoxLayout(self)
         # ---------------- pré-visualização ----------------
@@ -83,31 +92,32 @@ class PrepDialog(QDialog):
         self.player.durationChanged.connect(lambda d: self.slider.setRange(0, int(d)))
         self.player.playbackStateChanged.connect(
             lambda st: self.play_btn.setText("❚❚" if st == QMediaPlayer.PlayingState else "▶"))
-        root.addLayout(left, 3)
+        self.preview_box = QWidget(); self.preview_box.setLayout(left); left.setContentsMargins(0, 0, 0, 0)
+        root.addWidget(self.preview_box, 3)
 
         # ---------------- passos ----------------
         panel = QWidget(); panel.setObjectName("panel"); panel.setMinimumWidth(430)
         pv = QVBoxLayout(panel); pv.setSpacing(8)
 
         pv.addWidget(_section("1 · ARQUIVOS DA CÂMERA (NA ORDEM)"))
-        self.listw = QListWidget(); self.listw.setMinimumHeight(130)
+        self.listw = QListWidget(); self.listw.setMinimumHeight(70); self.listw.setMaximumHeight(112)  # ~4 linhas, com rolagem
         self.listw.currentRowChanged.connect(self._open_file)
         pv.addWidget(self.listw)
         row = QHBoxLayout()
         for txt, fn in (("Adicionar arquivos…", self._add_files), ("Adicionar pasta…", self._add_folder),
                         ("↑", lambda: self._move(-1)), ("↓", lambda: self._move(1)), ("Remover", self._remove)):
             b = QPushButton(txt); b.clicked.connect(fn); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
-        pv.addLayout(row)
+        self.files_btns = self._box(row); pv.addWidget(self.files_btns)
         self.total_lbl = QLabel(); self.total_lbl.setObjectName("muted"); pv.addWidget(self.total_lbl)
 
-        pv.addWidget(_section("2 · ACERTAR O RELÓGIO PELO CELULAR"))
-        tip = QLabel("Pare no quadro em que a tela do celular aparece e digite a hora mostrada nele."); tip.setWordWrap(True)
+        pv.addWidget(_section("2 · ACERTAR O RELÓGIO PELA HORA FILMADA"))
+        tip = QLabel("Pare no quadro em que a hora filmada (celular ou relógio) aparece e digite a hora mostrada."); tip.setWordWrap(True)
         tip.setObjectName("muted"); pv.addWidget(tip)
         row = QHBoxLayout()
-        self.phone = QTimeEdit(); self.phone.setDisplayFormat("HH:mm:ss"); self.phone.setTime(QTime(5, 45, 0))
-        row.addWidget(QLabel("Hora no celular")); row.addWidget(self.phone)
+        self.phone = TimeField(QTime(5, 45, 0))
+        row.addWidget(QLabel("Hora registrada")); row.addWidget(self.phone)
         b = QPushButton("Usar este quadro"); b.clicked.connect(self._sync); row.addWidget(b); row.addStretch()
-        pv.addLayout(row)
+        self.sync_box = self._box(row); pv.addWidget(self.sync_box)
         self.sync_lbl = QLabel("Relógio ainda não acertado."); self.sync_lbl.setObjectName("muted"); self.sync_lbl.setWordWrap(True)
         pv.addWidget(self.sync_lbl)
 
@@ -115,18 +125,18 @@ class PrepDialog(QDialog):
         g = QGridLayout()
         self.date = QDateEdit(QDate.currentDate()); self.date.dateChanged.connect(self._default_name); self.date.setCalendarPopup(True); self.date.setDisplayFormat("dd/MM/yyyy")
         self.period = QComboBox(); self.period.addItems(["Manhã", "Tarde", "Outro"])
-        self.start = QTimeEdit(QTime(6, 0, 0)); self.start.setDisplayFormat("HH:mm:ss")
-        self.dur = QTimeEdit(QTime(3, 0, 0)); self.dur.setDisplayFormat("HH:mm:ss")
+        self.start = TimeField(QTime(6, 0, 0))
+        self.dur = TimeField(QTime(3, 0, 0))
         self.period.currentTextChanged.connect(self._period)
         g.addWidget(QLabel("Data"), 0, 0); g.addWidget(self.date, 0, 1)
         g.addWidget(QLabel("Período"), 0, 2); g.addWidget(self.period, 0, 3)
         g.addWidget(QLabel("Início"), 1, 0); g.addWidget(self.start, 1, 1)
         g.addWidget(QLabel("Duração"), 1, 2); g.addWidget(self.dur, 1, 3)
-        pv.addLayout(g)
+        self.period_box = self._box(g); pv.addWidget(self.period_box)
         row = QHBoxLayout()
         b = QPushButton("Ver início"); b.clicked.connect(lambda: self._show_cut(0)); row.addWidget(b)
         b = QPushButton("Ver fim"); b.clicked.connect(lambda: self._show_cut(1)); row.addWidget(b); row.addStretch()
-        pv.addLayout(row)
+        self.cut_box = self._box(row); pv.addWidget(self.cut_box)
         self.cut_lbl = QLabel(); self.cut_lbl.setObjectName("muted"); self.cut_lbl.setWordWrap(True); pv.addWidget(self.cut_lbl)
         for w in (self.start, self.dur):
             w.timeChanged.connect(self._refresh)
@@ -147,7 +157,7 @@ class PrepDialog(QDialog):
         g.addWidget(QLabel("Nome"), 2, 0); g.addWidget(self.name, 2, 1, 1, 2)
         g.addWidget(QLabel("Qualidade"), 3, 0); g.addWidget(self.quality, 3, 1, 1, 2)
         g.addWidget(self.keep_audio, 4, 1, 1, 2)
-        pv.addLayout(g)
+        self.final_box = self._box(g); pv.addWidget(self.final_box)
         self.q_lbl = QLabel(); self.q_lbl.setObjectName("muted"); self.q_lbl.setWordWrap(True); pv.addWidget(self.q_lbl)
 
         self.problems = QLabel(); self.problems.setWordWrap(True); self.problems.setStyleSheet("color:#FFB4A8")
@@ -162,7 +172,11 @@ class PrepDialog(QDialog):
         close = QPushButton("Fechar"); close.clicked.connect(self.close)
         row.addWidget(self.cancel); row.addWidget(self.go); row.addWidget(close)
         pv.addLayout(row)
-        root.addWidget(panel, 2)
+        scroll = QScrollArea(); scroll.setWidgetResizable(True); scroll.setFrameShape(QFrame.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarAlwaysOff); scroll.setWidget(panel)
+        scroll.setMinimumWidth(450)
+        root.addWidget(scroll, 2)
+        self.panel_scroll = scroll
 
         try:
             ffmpeg_path()
@@ -170,6 +184,14 @@ class PrepDialog(QDialog):
             self.problems.setText(str(e))
         self._period("Manhã")
         self._refresh()
+
+    @staticmethod
+    def _box(layout) -> QWidget:
+        w = QWidget(); layout.setContentsMargins(0, 0, 0, 0); w.setLayout(layout)
+        return w
+
+    def running(self) -> bool:
+        return self.proc is not None and self.proc.state() != QProcess.NotRunning
 
     # ---------------- arquivos ----------------
     def _add_files(self):
@@ -269,11 +291,12 @@ class PrepDialog(QDialog):
     # ---------------- relógio / período ----------------
     def _sync(self):
         if self.cur < 0:
-            QMessageBox.information(self, "Relógio", "Adicione os arquivos e pare no quadro do celular."); return
+            QMessageBox.information(self, "Relógio", "Adicione os arquivos e pare no quadro em que a hora filmada aparece."); return
         self.plan.sync_file = self.cur
         self.plan.sync_pos_ms = int(self.player.position())
         self.plan.sync_clock_s = _sec(self.phone.time())
         self.synced = True
+        self.sync_count += 1
         self.sync_lbl.setText(f"Acertado: {self.plan.files[self.cur].name} em {_mmss(self.plan.sync_pos_ms)} = "
                               f"{hms(self.plan.sync_clock_s)}.")
         self._refresh()
@@ -289,6 +312,7 @@ class PrepDialog(QDialog):
     def _show_cut(self, which):
         if not self.synced:
             return
+        self.seen_cut.add(which)
         a, b = self.plan.cut()
         self._goto_global(a if which == 0 else b - 1000)
 
@@ -433,6 +457,7 @@ class PrepDialog(QDialog):
         folder = box.addButton("Abrir pasta", QMessageBox.ActionRole)
         box.addButton("Fechar", QMessageBox.RejectRole)
         box.exec()
+        self.gen_done += 1
         if box.clickedButton() is folder:
             QDesktopServices.openUrl(QUrl.fromLocalFile(str(Path(self.out_path).parent)))
         elif box.clickedButton() is count:

@@ -10,6 +10,7 @@ from PySide6.QtWidgets import (QDialog, QFormLayout, QLineEdit, QSpinBox, QDateE
 from ..model import Session, normalize_code, SLOTS, CLASSES, CLASS_LABELS
 from ..keys import KeyProfile, ProfileStore, PRESETS, CONTROL_LABELS
 from . import theme
+from .widgets import TimeField
 
 VIDEO_FILTER = "Vídeos (*.mp4 *.m4v *.avi *.mov *.mkv *.wmv *.mts *.ts *.asf *.dav);;Todos os arquivos (*)"
 IMAGE_FILTER = "Imagens (*.png *.jpg *.jpeg *.bmp);;Todos os arquivos (*)"
@@ -36,7 +37,7 @@ class SessionDialog(QDialog):
         self.setWindowTitle("Nova contagem" if session is None else "Dados da contagem")
         self.setMinimumWidth(560)
         s = session or Session()
-        form = QFormLayout(self)
+        form = QFormLayout(self); self.form = form
         form.setLabelAlignment(Qt.AlignRight)
         self.project = QLineEdit(s.project); form.addRow("Projeto", self.project)
         self.inter = QSpinBox(); self.inter.setRange(1, 99); self.inter.setValue(s.intersection)
@@ -49,8 +50,7 @@ class SessionDialog(QDialog):
         self.period = QComboBox(); self.period.addItems(["Manhã", "Tarde", "Outro"])
         self.period.setCurrentText(s.period if s.period in ("Manhã", "Tarde") else "Outro")
         form.addRow("Período", self.period)
-        self.start = QTimeEdit(); self.start.setDisplayFormat("HH:mm:ss")
-        self.start.setTime(QTime.fromString(s.start_time, "HH:mm:ss"))
+        self.start = TimeField(QTime.fromString(s.start_time, "HH:mm:ss"))
         self.period.currentTextChanged.connect(self._period_changed)
         form.addRow("Hora do 1º quadro do vídeo", self.start)
         self.video = QLineEdit(s.video_path); form.addRow("Vídeo", _file_row(self.video, "Vídeo da filmagem", VIDEO_FILTER, self))
@@ -61,7 +61,7 @@ class SessionDialog(QDialog):
         form.addRow("Movimentos (origem-destino)", self.movs)
         hint = QLabel("Os movimentos também podem ser incluídos depois, pelo croqui."); hint.setObjectName("muted")
         form.addRow("", hint)
-        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel); self.buttons = bb
         bb.button(QDialogButtonBox.Ok).setText("Começar" if session is None else "Salvar")
         bb.accepted.connect(self._ok); bb.rejected.connect(self.reject)
         form.addRow(bb)

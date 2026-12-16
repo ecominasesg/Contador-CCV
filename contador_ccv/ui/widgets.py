@@ -1,10 +1,10 @@
 """Linha do tempo, quadro de movimentos e painel de teclas."""
 from __future__ import annotations
 
-from PySide6.QtCore import Qt, Signal, QTimer, QRectF
+from PySide6.QtCore import Qt, Signal, QTimer, QRectF, QTime
 from PySide6.QtGui import QPainter, QColor, QPen
 from PySide6.QtWidgets import (QWidget, QLabel, QGridLayout, QHBoxLayout, QVBoxLayout, QFrame,
-                               QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPushButton)
+                               QTableWidget, QTableWidgetItem, QHeaderView, QAbstractItemView, QPushButton, QLineEdit)
 
 from ..model import Session, CLASSES, CLASS_LABELS, SLOTS, fmt_hm
 from ..keys import KeyProfile
@@ -192,3 +192,64 @@ class SlotPanel(QWidget):
         t = self.tiles[slot][idx]
         t.set_flash(True, theme.SLOT_COLORS[slot])
         QTimer.singleShot(160, lambda: t.set_flash(False, None))
+
+
+class TimeField(QLineEdit):
+    """Campo de horário HH:MM:SS que aceita digitar ou colar o horário inteiro por cima
+    (o QTimeEdit só deixa editar casa a casa). ↑/↓ mudam a casa onde está o cursor.
+    Mesma interface usada do QTimeEdit: time(), setTime(), timeChanged."""
+    timeChanged = Signal(QTime)
+
+    def __init__(self, t: QTime | None = None, parent=None):
+        super().__init__(parent)
+        self.setInputMask("99:99:99;_")
+        self.setMaximumWidth(120)
+        self._last = QTime(0, 0, 0)
+        self.setTime(t or QTime(0, 0, 0))
+        self.textEdited.connect(self._edited)
+        self.editingFinished.connect(lambda: self.setTime(self._last))
+
+    @staticmethod
+    def _parse(txt: str) -> QTime | None:
+        d = "".join(ch for ch in txt if ch.isdigit())
+        if len(d) != 6:
+            return None
+        t = QTime(int(d[:2]), int(d[2:4]), int(d[4:]))
+        return t if t.isValid() else None
+
+    def time(self) -> QTime:
+        return QTime(self._last)
+
+    def setTime(self, t: QTime) -> None:
+        if not t.isValid():
+            return
+        changed = t != self._last
+        self._last = QTime(t)
+        txt = t.toString("HH:mm:ss")
+        if self.text() != txt:
+            pos = self.cursorPosition()
+            self.setText(txt)
+            self.setCursorPosition(pos)
+        if changed:
+            self.timeChanged.emit(QTime(t))
+
+    def _edited(self, txt: str) -> None:
+        t = self._parse(txt)
+        if t is not None and t != self._last:
+            self._last = t
+            self.timeChanged.emit(QTime(t))
+
+    def focusInEvent(self, e):
+        super().focusInEvent(e)
+        QTimer.singleShot(0, self.selectAll)
+
+    def keyPressEvent(self, e):
+        if e.key() in (Qt.Key_Up, Qt.Key_Down):
+            step = 1 if e.key() == Qt.Key_Up else -1
+            sec = min(self.cursorPosition() // 3, 2)
+            secs = [3600, 60, 1][sec] * step
+            pos = self.cursorPosition()
+            self.setTime(self._last.addSecs(secs))
+            self.setCursorPosition(pos)
+            return
+        super().keyPressEvent(e)

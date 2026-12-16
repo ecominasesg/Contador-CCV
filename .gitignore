@@ -12,3 +12,4 @@ dist/
 ffmpeg/
 fftmp/
 ff.zip
+!contador_ccv/modelos/*.xlsx

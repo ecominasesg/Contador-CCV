@@ -13,12 +13,12 @@ from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QFileDialog, QMessageBox, QInputDialog, QApplication, QLineEdit, QAbstractSpinBox,
                                QComboBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QStatusBar,
-                               QProgressDialog)
+                               QProgressDialog, QMenu)
 
 from .. import __version__, APP_NAME, updater
 from ..model import find_moved, Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
 from ..keys import ProfileStore, config_dir
-from ..export_calc import export_session, ExportError
+from ..export_calc import export_session, new_workbook, ExportError
 from ..export_log import export_log
 from datetime import datetime
 from . import theme
@@ -82,14 +82,24 @@ class MainWindow(QMainWindow):
         # cabeçalho
         header = QWidget(); header.setObjectName("header"); header.setFixedHeight(52)
         h = QHBoxLayout(header); h.setContentsMargins(20, 0, 20, 0); h.setSpacing(10)
-        t = QLabel(APP_NAME); t.setStyleSheet("font-weight:700; font-size:16px"); h.addWidget(t)
+        tb = QVBoxLayout(); tb.setContentsMargins(0, 4, 0, 4); tb.setSpacing(0)
+        t = QLabel(APP_NAME); t.setStyleSheet("font-weight:700; font-size:16px"); tb.addWidget(t)
+        ver = QLabel(f"versão {__version__}"); ver.setObjectName("muted"); ver.setStyleSheet("font-size:11px")
+        tb.addWidget(ver); h.addLayout(tb)
         self.info = QLabel(); self.info.setObjectName("muted"); h.addWidget(self.info, 1)
         self.update_btn = QPushButton(); self.update_btn.setObjectName("update"); self.update_btn.hide(); h.addWidget(self.update_btn)
+        self.hdr: dict[str, QPushButton] = {}
+        guide = QPushButton("Montagem guiada"); guide.setFocusPolicy(Qt.NoFocus)
+        gm = QMenu(guide)
+        gm.addAction("Preparar vídeo", lambda: self.start_tour("video"))
+        gm.addAction("Preparar contagem", lambda: self.start_tour("contagem"))
+        guide.setMenu(gm); h.addWidget(guide); self.hdr["Montagem guiada"] = guide
         for txt, fn in (("Preparar vídeo", self.prepare_video), ("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
                         ("Dados", self.edit_session), ("Log de auditoria", self.export_audit)):
-            b = QPushButton(txt); b.clicked.connect(fn); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
+            b = QPushButton(txt); b.clicked.connect(lambda _=False, f=fn: f()); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
+            self.hdr[txt] = b
         exp = QPushButton("Exportar Calc. CCV"); exp.setObjectName("primary"); exp.clicked.connect(self.export)
-        exp.setFocusPolicy(Qt.NoFocus); h.addWidget(exp)
+        exp.setFocusPolicy(Qt.NoFocus); h.addWidget(exp); self.hdr["Exportar Calc. CCV"] = exp
         v.addWidget(header)
 
         body = QHBoxLayout(); body.setContentsMargins(0, 0, 0, 0); body.setSpacing(0)
@@ -99,7 +109,7 @@ class MainWindow(QMainWindow):
         left = QWidget(); lv = QVBoxLayout(left); lv.setContentsMargins(0, 0, 0, 0); lv.setSpacing(0)
         lv.addWidget(self.video, 1)
 
-        ctrl = QWidget(); ctrl.setFixedHeight(64); ctrl.setStyleSheet(f"border-bottom:1px solid {theme.LINE}")
+        ctrl = QWidget(); self.ctrl_bar = ctrl; ctrl.setFixedHeight(64); ctrl.setStyleSheet(f"border-bottom:1px solid {theme.LINE}")
         c = QHBoxLayout(ctrl); c.setContentsMargins(20, 0, 20, 0); c.setSpacing(10)
         b = QPushButton("−10 s"); b.clicked.connect(lambda: self.skip(-10000)); b.setFocusPolicy(Qt.NoFocus); c.addWidget(b)
         self.play_btn = QPushButton("▶"); self.play_btn.setObjectName("play"); self.play_btn.setFixedSize(44, 44)
@@ -149,7 +159,9 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         s = QLabel("MAPA DE MOVIMENTOS · CROQUI"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
         b = QPushButton("+ Movimento"); b.clicked.connect(self.add_movement); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        self.add_mov_btn = b
         b = QPushButton("Trocar imagem"); b.clicked.connect(self.change_croqui); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        self.croqui_img_btn = b
         pv.addLayout(row)
         self.croqui = CroquiView(self.session)
         self.croqui.bus.clicked.connect(lambda _c: self._changed(refresh=True))
@@ -163,6 +175,7 @@ class MainWindow(QMainWindow):
         row = QHBoxLayout()
         s = QLabel("TECLAS · INTERVALO ATUAL"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
         b = QPushButton("Configurar teclas"); b.clicked.connect(self.configure_keys); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        self.keys_btn = b
         pv.addLayout(row)
         self.slots_panel = SlotPanel(); pv.addWidget(self.slots_panel)
         body.addWidget(panel, 1)
@@ -212,6 +225,20 @@ class MainWindow(QMainWindow):
         self.player.pause()
         self.croqui.rebuild()
         self.dirty = True
+
+    def start_tour(self, which: str):
+        from .tour import Tour
+        from . import tour_steps
+        old = getattr(self, "_tour", None)
+        if old is not None:
+            try:
+                old.stop()
+            except RuntimeError:
+                pass
+        name, steps = (("Preparar vídeo", tour_steps.video_steps(self)) if which == "video"
+                       else ("Preparar contagem", tour_steps.counting_steps(self)))
+        self._tour = Tour(name, steps, self)
+        self._tour.start()
 
     def prepare_video(self):
         from .prep_dialog import PrepDialog
@@ -525,14 +552,39 @@ class MainWindow(QMainWindow):
                 target = ""
             elif box.clickedButton() is not same:
                 return
+        new_file = False
+        start_dir = str(Path(self.session.video_path).parent) if self.session.video_path else ""
         if not target:
-            target, _ = QFileDialog.getOpenFileName(
-                self, "Escolha a planilha Calc. CCV do projeto (as abas serão gravadas nela)",
-                str(Path(self.session.video_path).parent) if self.session.video_path else "", "Planilha Excel (*.xlsx)")
+            box = QMessageBox(self)
+            box.setWindowTitle("Exportar para o Calc. CCV")
+            box.setText("Este projeto já tem planilha Calc. CCV?")
+            box.setInformativeText("Se ainda não tiver, o programa cria uma nova a partir do modelo da Ecominas, "
+                                   "com as capas a completar.")
+            pick = box.addButton("Escolher planilha existente…", QMessageBox.AcceptRole)
+            create = box.addButton("Criar planilha nova…", QMessageBox.ActionRole)
+            box.addButton("Cancelar", QMessageBox.RejectRole)
+            box.exec()
+            if box.clickedButton() is pick:
+                target, _ = QFileDialog.getOpenFileName(
+                    self, "Escolha a planilha Calc. CCV do projeto (as abas serão gravadas nela)",
+                    start_dir, "Planilha Excel (*.xlsx)")
+            elif box.clickedButton() is create:
+                base = (self.session.project or "Projeto").strip()
+                for ch in '\\/:*?"<>|':
+                    base = base.replace(ch, " ")
+                target, _ = QFileDialog.getSaveFileName(
+                    self, "Salvar a planilha Calc. CCV nova", str(Path(start_dir) / f"{base} - Calc. CCV.xlsx"),
+                    "Planilha Excel (*.xlsx)")
+                if target and not target.lower().endswith(".xlsx"):
+                    target += ".xlsx"
+                new_file = bool(target)
             if not target:
                 return
         try:
-            res = export_session(self.session, target, target, backup=True)
+            if new_file:
+                res = new_workbook(self.session, target)
+            else:
+                res = export_session(self.session, target, target, backup=True)
         except PermissionError:
             QMessageBox.warning(self, "Planilha aberta", "Não consegui gravar. Feche a planilha no Excel e tente de novo."); return
         except ExportError as e:
@@ -546,6 +598,10 @@ class MainWindow(QMainWindow):
             msg.append("Abas criadas: " + ", ".join(res["criadas"]))
         if res["atualizadas"]:
             msg.append("Abas atualizadas: " + ", ".join(res["atualizadas"]))
+        if res.get("capa") or new_file:
+            msg.append("Complete as capas no Excel: os campos marcados “(preencher)” "
+                       + ("na CAPA e " if new_file else "") + f"na aba {res.get('capa') or 'da interseção'}"
+                       + " (endereço, fotos e croqui da interseção).")
         if res["fora_da_planilha"]:
             msg.append("Intervalos fora de 06:00–22:00 (não gravados): " + ", ".join(res["fora_da_planilha"]))
         box = QMessageBox(self)

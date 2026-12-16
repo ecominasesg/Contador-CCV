@@ -4,7 +4,7 @@ a = Analysis(
     ["run.py"],
     pathex=[],
     binaries=[],
-    datas=[("atualizacao.json", ".")] + ([("ffmpeg", "ffmpeg")] if __import__("os").path.isdir("ffmpeg") else []),
+    datas=[("atualizacao.json", "."), ("contador_ccv/modelos", "contador_ccv/modelos")] + ([("ffmpeg", "ffmpeg")] if __import__("os").path.isdir("ffmpeg") else []),
     hiddenimports=["PySide6.QtMultimedia", "PySide6.QtMultimediaWidgets", "lxml.etree"],
     excludes=["tkinter", "PySide6.QtWebEngineCore", "PySide6.QtWebEngineWidgets", "PySide6.Qt3DCore",
               "PySide6.QtQuick3D", "PySide6.QtCharts", "PySide6.QtDataVisualization", "PySide6.QtPdf"],

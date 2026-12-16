@@ -70,7 +70,7 @@ pyinstaller ContadorCCV.spec  # gera dist/ContadorCCV
    a release.
 
 Ao abrir, o programa consulta a fonte indicada em `atualizacao.json` e mostra um botão quando há
-versão nova. A consulta ao GitHub sem senha só funciona com releases públicas: deixe este
+versão nova; ao clicar, baixa o instalador, fecha, instala em modo silencioso e reabre sozinho. A consulta ao GitHub sem senha só funciona com releases públicas: deixe este
 repositório público ou crie um repositório público só para as releases (o código não contém
 dados de clientes). Alternativa: apontar `fonte` para um JSON numa pasta de rede ou SharePoint
 (`{"versao": "0.2.0", "url": "...exe"}`).

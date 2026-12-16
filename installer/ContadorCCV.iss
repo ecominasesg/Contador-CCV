@@ -35,3 +35,5 @@ Root: HKCU; Subkey: "Software\Classes\ContadorCCV.Sessao\shell\open\command"; Va
 
 [Run]
 Filename: "{app}\ContadorCCV.exe"; Description: "Abrir o Contador CCV"; Flags: nowait postinstall skipifsilent
+; atualização automática (instalação silenciosa): reabre o programa ao terminar
+Filename: "{app}\ContadorCCV.exe"; Flags: nowait; Check: WizardSilent

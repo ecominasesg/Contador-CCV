@@ -68,3 +68,32 @@ def check(timeout: float = 6.0) -> dict | None:
     except Exception:
         return None
     return None
+
+
+def download(url: str, dest: Path, progress=None, timeout: float = 30.0) -> Path:
+    """Baixa o instalador; progress(baixados, total) é chamado durante o download."""
+    req = urllib.request.Request(url, headers={"User-Agent": "ContadorCCV", "Accept": "application/octet-stream"})
+    tmp = dest.with_suffix(dest.suffix + ".part")
+    with urllib.request.urlopen(req, timeout=timeout) as r, open(tmp, "wb") as f:
+        total = int(r.headers.get("Content-Length") or 0)
+        done = 0
+        while True:
+            chunk = r.read(256 * 1024)
+            if not chunk:
+                break
+            f.write(chunk)
+            done += len(chunk)
+            if progress:
+                progress(done, total)
+    tmp.replace(dest)
+    return dest
+
+
+def run_installer(path: Path) -> None:
+    """Executa o instalador em modo silencioso; ele fecha, atualiza e reabre o programa."""
+    import subprocess
+    flags = 0
+    if sys.platform == "win32":
+        flags = subprocess.DETACHED_PROCESS | subprocess.CREATE_NEW_PROCESS_GROUP
+    subprocess.Popen([str(path), "/SILENT", "/SUPPRESSMSGBOXES", "/NORESTART", "/CLOSEAPPLICATIONS"],
+                     creationflags=flags, close_fds=True)

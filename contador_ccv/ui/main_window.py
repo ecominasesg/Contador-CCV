@@ -1,6 +1,9 @@
 from __future__ import annotations
 
+import sys
+import tempfile
 import threading
+import time
 from pathlib import Path, PureWindowsPath
 
 from PySide6.QtCore import Qt, QUrl, QTimer, QEvent, Signal, QObject
@@ -9,7 +12,8 @@ from PySide6.QtMultimedia import QMediaPlayer, QAudioOutput
 from PySide6.QtMultimediaWidgets import QVideoWidget
 from PySide6.QtWidgets import (QMainWindow, QWidget, QVBoxLayout, QHBoxLayout, QLabel, QPushButton,
                                QFileDialog, QMessageBox, QInputDialog, QApplication, QLineEdit, QAbstractSpinBox,
-                               QComboBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QStatusBar)
+                               QComboBox, QPlainTextEdit, QButtonGroup, QSizePolicy, QStatusBar,
+                               QProgressDialog)
 
 from .. import __version__, APP_NAME, updater
 from ..model import find_moved, Session, Event, CLASSES, CLASS_LABELS, fmt_hm, normalize_code
@@ -571,9 +575,61 @@ class MainWindow(QMainWindow):
         self._refresh_counts()
 
     def _show_update(self, info: dict):
-        self.update_btn.setText(f"Nova versão {info.get('versao')} disponível")
+        self.update_info = info
+        self.update_btn.setText(f"Atualizar para {info.get('versao')}")
+        self.update_btn.setToolTip("Baixa e instala a nova versão; o programa fecha e abre de novo sozinho")
         self.update_btn.show()
-        self.update_btn.clicked.connect(lambda: QDesktopServices.openUrl(QUrl(info.get("url", ""))))
+        try:
+            self.update_btn.clicked.disconnect()
+        except (RuntimeError, TypeError):
+            pass
+        self.update_btn.clicked.connect(self._apply_update)
+
+    def _apply_update(self):
+        info = self.update_info
+        url = info.get("url", "")
+        if sys.platform != "win32" or not url.lower().endswith(".exe"):
+            QDesktopServices.openUrl(QUrl(url)); return
+        # salva a contagem antes de fechar
+        if self.session.events or self.dirty:
+            if self.session.file_path:
+                self._capture_state(); self.session.save(self.session.file_path); self.dirty = False
+            elif not self.save_session():
+                return
+        was_playing = self.player.playbackState() == QMediaPlayer.PlayingState
+        self.player.pause()
+        dlg = QProgressDialog(f"Baixando a versão {info.get('versao')}…", "Cancelar", 0, 100, self)
+        dlg.setWindowTitle("Atualização"); dlg.setWindowModality(Qt.WindowModal); dlg.setMinimumDuration(0)
+        dlg.setValue(0)
+        dest = Path(tempfile.gettempdir()) / Path(url).name
+        state = {"done": False, "err": None, "pct": 0}
+
+        def work():
+            try:
+                updater.download(url, dest, lambda d, t: state.__setitem__("pct", int(d * 100 / t) if t else 0))
+            except Exception as e:
+                state["err"] = e
+            state["done"] = True
+        threading.Thread(target=work, daemon=True).start()
+        while not state["done"]:
+            QApplication.processEvents()
+            dlg.setValue(min(state["pct"], 99))
+            if dlg.wasCanceled():
+                return
+            time.sleep(0.05)
+        dlg.close()
+        if state["err"]:
+            QMessageBox.warning(self, "Atualização",
+                                f"Não consegui baixar a atualização:\n{state['err']}\n\nO navegador vai abrir para baixar manualmente.")
+            QDesktopServices.openUrl(QUrl(url))
+            if was_playing:
+                self.player.play()
+            return
+        QMessageBox.information(self, "Atualização",
+                                "O programa vai fechar, instalar a nova versão e abrir de novo em alguns segundos.")
+        updater.run_installer(dest)
+        self.dirty = False
+        QApplication.quit()
 
 
 def _hms(ms: int) -> str:

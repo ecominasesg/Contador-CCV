@@ -94,6 +94,10 @@ class MainWindow(QMainWindow):
         gm.addAction("Preparar vídeo", lambda: self.start_tour("video"))
         gm.addAction("Preparar contagem", lambda: self.start_tour("contagem"))
         guide.setMenu(gm); h.addWidget(guide); self.hdr["Montagem guiada"] = guide
+        self.tour_close = QPushButton("✕ Encerrar montagem"); self.tour_close.setFocusPolicy(Qt.NoFocus)
+        self.tour_close.setToolTip("Sai da montagem guiada em qualquer passo")
+        self.tour_close.setStyleSheet("QPushButton { border-color:#FFD84D; color:#FFD84D; }")
+        self.tour_close.clicked.connect(self.stop_tour); self.tour_close.hide(); h.addWidget(self.tour_close)
         for txt, fn in (("Preparar vídeo", self.prepare_video), ("Nova", self.new_session), ("Abrir", self.open_session), ("Salvar", self.save_session),
                         ("Dados", self.edit_session), ("Log de auditoria", self.export_audit)):
             b = QPushButton(txt); b.clicked.connect(lambda _=False, f=fn: f()); b.setFocusPolicy(Qt.NoFocus); h.addWidget(b)
@@ -238,7 +242,19 @@ class MainWindow(QMainWindow):
         name, steps = (("Preparar vídeo", tour_steps.video_steps(self)) if which == "video"
                        else ("Preparar contagem", tour_steps.counting_steps(self)))
         self._tour = Tour(name, steps, self)
+        self._tour.on_stop = lambda: self.tour_close.hide()
+        self.tour_close.show()
         self._tour.start()
+
+    def stop_tour(self):
+        t = getattr(self, "_tour", None)
+        if t is not None:
+            try:
+                t.stop()
+            except RuntimeError:
+                pass
+        self._tour = None
+        self.tour_close.hide()
 
     def prepare_video(self):
         from .prep_dialog import PrepDialog

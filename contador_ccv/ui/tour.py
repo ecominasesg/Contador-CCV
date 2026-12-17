@@ -99,8 +99,14 @@ class Balloon(QFrame):
     QPushButton#bconfirm:hover { background:#2A313B; }
     """
 
+    FLAGS = Qt.Tool | Qt.FramelessWindowHint
+
     def __init__(self, tour: "Tour"):
-        super().__init__(None)
+        # janela própria (e não filha da tela): fica por cima do vídeo, que no Windows é desenhado
+        # numa camada nativa que cobre qualquer widget filho colocado sobre ele
+        super().__init__(None, self.FLAGS)
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_TranslucentBackground)
         self.tour = tour
         self.setObjectName("balloon")
         self.setStyleSheet(self.QSS)
@@ -159,6 +165,7 @@ class Tour(QObject):
         self.timer = QTimer(self); self.timer.setInterval(150); self.timer.timeout.connect(self._tick)
         self.host: QWidget | None = None
         self.running = False
+        self.on_stop: Callable[[], None] | None = None
 
     # ---------------- ciclo ----------------
     def start(self):
@@ -182,6 +189,11 @@ class Tour(QObject):
             self.balloon.hide(); self.balloon.setParent(None); self.balloon.deleteLater()
         except RuntimeError:
             pass
+        if self.on_stop:
+            try:
+                self.on_stop()
+            except Exception:
+                pass
         self.deleteLater()
 
     def _leave(self):
@@ -272,7 +284,7 @@ class Tour(QObject):
             except RuntimeError:
                 self.overlays.pop(k, None)
         self.host = host
-        self.balloon.setParent(host)
+        self.balloon.setParent(host, Balloon.FLAGS)   # continua janela, mas presa à janela do passo
         self.balloon.show()
 
     def _overlay(self, host: QWidget) -> Overlay:
@@ -313,7 +325,7 @@ class Tour(QObject):
                 x, y = R.right() - bw - m, R.bottom() - bh - m   # canto, por cima do escuro
         x = max(m, min(x, R.width() - bw - m))
         y = max(m, min(y, R.height() - bh - m))
-        b.move(x, y)
+        b.move(host.mapToGlobal(QPoint(x, y)))
 
     @staticmethod
     def _reveal(w: QWidget):

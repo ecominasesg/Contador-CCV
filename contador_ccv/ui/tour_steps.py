@@ -99,8 +99,8 @@ def video_steps(mw) -> list[Step]:
              on_enter=lambda: s_sync.update(n=prep().sync_count if prep() else 0),
              done=lambda: bool(prep() and prep().sync_count > s_sync.get("n", 0))),
         Step("Período de contagem",
-             "Confira a <b>data da filmagem</b> (não a de hoje), o período, o início e a duração "
-             "(normalmente 3 h).",
+             "Confira a <b>data da filmagem</b> (não a de hoje), o período, o início "
+             "(já sugerido pelo relógio: o próximo quarto de hora) e o fim (início + 3 h).",
              target=on(lambda p: p.period_box), confirm="Conferido",
              on_enter=lambda: s_date.clear(), check=date_check),
         Step("Conferir o corte",

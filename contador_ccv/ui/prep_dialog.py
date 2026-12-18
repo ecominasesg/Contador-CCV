@@ -38,6 +38,39 @@ def _mmss(ms: int) -> str:
     return f"{s // 3600:d}:{s % 3600 // 60:02d}:{s % 60:02d}"
 
 
+class Toast(QFrame):
+    """Aviso próprio no canto inferior direito, quando o Windows não oferece a área de notificação."""
+
+    def __init__(self, title: str, msg: str, ok: bool, owner: QWidget):
+        super().__init__(None, Qt.Tool | Qt.FramelessWindowHint | Qt.WindowStaysOnTopHint)
+        self.owner = owner
+        self.setAttribute(Qt.WA_ShowWithoutActivating)
+        self.setAttribute(Qt.WA_DeleteOnClose)
+        color = "#2F7D5B" if ok else "#B42318"
+        self.setStyleSheet(f"QFrame {{ background:#161A20; border:1px solid {color}; border-left:6px solid {color}; "
+                           "border-radius:8px; } QLabel { border:0; color:#E8ECF1; background:transparent; }")
+        self.setFixedWidth(360)
+        v = QVBoxLayout(self); v.setContentsMargins(16, 12, 16, 12)
+        t = QLabel(title); t.setStyleSheet("font-weight:700; font-size:14px"); v.addWidget(t)
+        m = QLabel(msg); m.setWordWrap(True); v.addWidget(m)
+        hint = QLabel("Clique para abrir"); hint.setStyleSheet("color:#9AA4B2; font-size:11px"); v.addWidget(hint)
+
+    def popup(self):
+        from PySide6.QtCore import QTimer
+        self.adjustSize()
+        scr = (self.owner.screen() or QApplication.primaryScreen()).availableGeometry()
+        self.move(scr.right() - self.width() - 16, scr.bottom() - self.height() - 16)
+        self.show()
+        QTimer.singleShot(20000, self.close)
+
+    def mousePressEvent(self, e):
+        try:
+            self.owner.showNormal(); self.owner.raise_(); self.owner.activateWindow()
+        except RuntimeError:
+            pass
+        self.close()
+
+
 def _section(title: str) -> QLabel:
     l = QLabel(title); l.setObjectName("section")
     return l
@@ -126,19 +159,23 @@ class PrepDialog(QDialog):
         self.date = QDateEdit(QDate.currentDate()); self.date.dateChanged.connect(self._default_name); self.date.setCalendarPopup(True); self.date.setDisplayFormat("dd/MM/yyyy")
         self.period = QComboBox(); self.period.addItems(["Manhã", "Tarde", "Outro"])
         self.start = TimeField(QTime(6, 0, 0))
-        self.dur = TimeField(QTime(3, 0, 0))
+        self.end = TimeField(QTime(9, 0, 0))
+        self._auto_end = True      # fim acompanha o início (início + 3 h) até a pessoa mudar o fim
+        self._setting_end = False
         self.period.currentTextChanged.connect(self._period)
         g.addWidget(QLabel("Data"), 0, 0); g.addWidget(self.date, 0, 1)
         g.addWidget(QLabel("Período"), 0, 2); g.addWidget(self.period, 0, 3)
         g.addWidget(QLabel("Início"), 1, 0); g.addWidget(self.start, 1, 1)
-        g.addWidget(QLabel("Duração"), 1, 2); g.addWidget(self.dur, 1, 3)
+        g.addWidget(QLabel("Fim"), 1, 2); g.addWidget(self.end, 1, 3)
         self.period_box = self._box(g); pv.addWidget(self.period_box)
         row = QHBoxLayout()
         b = QPushButton("Ver início"); b.clicked.connect(lambda: self._show_cut(0)); row.addWidget(b)
         b = QPushButton("Ver fim"); b.clicked.connect(lambda: self._show_cut(1)); row.addWidget(b); row.addStretch()
         self.cut_box = self._box(row); pv.addWidget(self.cut_box)
         self.cut_lbl = QLabel(); self.cut_lbl.setObjectName("muted"); self.cut_lbl.setWordWrap(True); pv.addWidget(self.cut_lbl)
-        for w in (self.start, self.dur):
+        self.start.timeChanged.connect(self._start_changed)
+        self.end.timeChanged.connect(self._end_changed)
+        for w in (self.start, self.end):
             w.timeChanged.connect(self._refresh)
             w.timeChanged.connect(self._default_name)
 
@@ -299,6 +336,7 @@ class PrepDialog(QDialog):
         self.sync_count += 1
         self.sync_lbl.setText(f"Acertado: {self.plan.files[self.cur].name} em {_mmss(self.plan.sync_pos_ms)} = "
                               f"{hms(self.plan.sync_clock_s)}.")
+        self._suggest_start()
         self._refresh()
         self._on_pos(self.player.position())
 
@@ -307,7 +345,30 @@ class PrepDialog(QDialog):
             self.start.setTime(QTime(6, 0, 0))
         elif t == "Tarde":
             self.start.setTime(QTime(16, 0, 0))
+        if self.synced:
+            self._suggest_start()
         self._default_name()
+
+    def _suggest_start(self):
+        """Início = próximo múltiplo de 15 min depois da hora filmada no relógio,
+        mas nunca antes do início padrão do período (06:00 manhã, 16:00 tarde).
+        Ex.: relógio 05:23 -> 06:00; relógio 06:12 -> 06:15."""
+        clock = self.plan.sync_clock_s
+        nxt = -(-clock // 900) * 900                      # arredonda para cima em 15 min
+        base = {"Manhã": 6 * 3600, "Tarde": 16 * 3600}.get(self.period.currentText())
+        start = max(nxt, base) if base is not None else nxt
+        self.start.setTime(_qt(start))
+
+    def _start_changed(self, t):
+        if self._auto_end:
+            self._setting_end = True
+            self.end.setTime(_qt(_sec(t) + 3 * 3600))
+            self._setting_end = False
+
+    def _end_changed(self, t):
+        if not self._setting_end:
+            # a pessoa mudou o fim: deixa de acompanhar o início (volta se ela repuser início + 3 h)
+            self._auto_end = (_sec(t) - _sec(self.start.time())) % 86400 == 3 * 3600
 
     def _show_cut(self, which):
         if not self.synced:
@@ -318,7 +379,7 @@ class PrepDialog(QDialog):
 
     def _refresh(self, *_):
         self.plan.start_clock_s = _sec(self.start.time())
-        self.plan.duration_s = _sec(self.dur.time())
+        self.plan.duration_s = max((_sec(self.end.time()) - _sec(self.start.time())) % 86400, 0)
         tot = self.plan.total_ms()
         self.total_lbl.setText(f"{len(self.plan.files)} arquivo(s), {_mmss(tot)} no total." if self.plan.files else "")
         crf_txt = QUALITY[self.quality.currentText()][1]
@@ -421,6 +482,7 @@ class PrepDialog(QDialog):
         if status != QProcess.NormalExit or code != 0:
             if "Cancelado" not in self.eta.text():
                 lines = [l for l in self._err.splitlines() if l.strip()][-6:]
+                self._notify("Erro ao gerar o vídeo", "O preparo parou com erro. Abra o Contador para ver o detalhe.", ok=False)
                 QMessageBox.warning(self, "Erro ao gerar o vídeo", "O ffmpeg parou com erro:\n\n" + "\n".join(lines))
                 self.eta.setText("Erro — veja a mensagem.")
             return
@@ -443,6 +505,9 @@ class PrepDialog(QDialog):
             pass
         self.eta.setText(f"Pronto: {Path(self.out_path).name} ({size:.2f} GB) em {mins:.0f} min." +
                          ("" if chk.ok else " ATENÇÃO: trechos sem imagem."))
+        self._notify("Vídeo pronto" if chk.ok else "Vídeo pronto, com falhas",
+                     f"{Path(self.out_path).name} · {size:.2f} GB · {mins:.0f} min" +
+                     ("" if chk.ok else "\nHá trechos sem imagem — confira."), ok=chk.ok)
         box = QMessageBox(self)
         if chk.ok:
             box.setWindowTitle("Vídeo pronto")
@@ -464,10 +529,32 @@ class PrepDialog(QDialog):
             self.start_counting.emit(self.out_path, hms(self.plan.start_clock_s), self.date.date().toString("yyyy-MM-dd"))
             self.close()
 
+    def _notify(self, title: str, msg: str, ok: bool = True):
+        """Aviso no canto inferior direito da tela (notificação do Windows) e piscar na barra de tarefas."""
+        QApplication.alert(self, 0)
+        try:
+            from PySide6.QtWidgets import QSystemTrayIcon, QStyle
+            if QSystemTrayIcon.isSystemTrayAvailable():
+                if getattr(self, "_tray", None) is None:
+                    icon = QApplication.windowIcon()
+                    if icon.isNull():
+                        icon = self.style().standardIcon(QStyle.SP_MediaPlay)
+                    self._tray = QSystemTrayIcon(icon, self)
+                    self._tray.setToolTip("Contador CCV")
+                    self._tray.messageClicked.connect(lambda: (self.showNormal(), self.raise_(), self.activateWindow()))
+                self._tray.show()
+                self._tray.showMessage(title, msg, QSystemTrayIcon.Information if ok else QSystemTrayIcon.Warning, 20000)
+                return
+        except Exception:
+            pass
+        Toast(title, msg, ok, self).popup()
+
     def closeEvent(self, e):
         if self.proc and self.proc.state() != QProcess.NotRunning:
             if QMessageBox.question(self, "Gerando vídeo", "O vídeo ainda está sendo gerado. Cancelar?") != QMessageBox.Yes:
                 e.ignore(); return
             self._cancel()
         self.player.stop()
+        if getattr(self, "_tray", None) is not None:
+            self._tray.hide()
         e.accept()

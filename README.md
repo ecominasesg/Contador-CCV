@@ -78,6 +78,9 @@ pyinstaller ContadorCCV.spec  # gera dist/ContadorCCV
 
 ## Versões e atualização automática
 
+A cada versão, acrescente as novidades no topo de `contador_ccv/changelog.py` (é o que aparece ao clicar em
+"versão …" no programa e depois de cada atualização).
+
 1. Altere `__version__` em `contador_ccv/__init__.py`.
 2. `git tag v0.2.0 && git push --tags`.
 3. O GitHub Actions (`.github/workflows/release.yml`) gera `ContadorCCV-setup-0.2.0.exe` e publica

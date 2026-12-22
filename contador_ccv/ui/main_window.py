@@ -70,6 +70,7 @@ class MainWindow(QMainWindow):
         self.autosave.timeout.connect(self._autosave); self.autosave.start()
         threading.Thread(target=lambda: (lambda i: i and self.sig.update_found.emit(i))(updater.check()), daemon=True).start()
         self._refresh_all()
+        QTimer.singleShot(1500, self._whats_new)
 
     # ======================================================================
     # interface
@@ -84,7 +85,11 @@ class MainWindow(QMainWindow):
         h = QHBoxLayout(header); h.setContentsMargins(20, 0, 20, 0); h.setSpacing(10)
         tb = QVBoxLayout(); tb.setContentsMargins(0, 4, 0, 4); tb.setSpacing(0)
         t = QLabel(APP_NAME); t.setStyleSheet("font-weight:700; font-size:16px"); tb.addWidget(t)
-        ver = QLabel(f"versão {__version__}"); ver.setObjectName("muted"); ver.setStyleSheet("font-size:11px")
+        ver = QPushButton(f"versão {__version__}  ·  novidades"); ver.setFlat(True); ver.setCursor(Qt.PointingHandCursor)
+        ver.setFocusPolicy(Qt.NoFocus); ver.setToolTip("Histórico de versões e alterações")
+        ver.setStyleSheet(f"QPushButton {{ font-size:11px; color:{theme.MUTED}; border:0; padding:0; text-align:left; }}"
+                          f"QPushButton:hover {{ color:{theme.TEXT}; text-decoration: underline; background:transparent; }}")
+        ver.clicked.connect(lambda: self.show_changelog())
         tb.addWidget(ver); h.addLayout(tb)
         self.info = QLabel(); self.info.setObjectName("muted"); h.addWidget(self.info, 1)
         self.update_btn = QPushButton(); self.update_btn.setObjectName("update"); self.update_btn.hide(); h.addWidget(self.update_btn)
@@ -232,6 +237,39 @@ class MainWindow(QMainWindow):
         self.player.pause()
         self.croqui.rebuild()
         self.dirty = True
+
+    def show_changelog(self, since: str | None = None):
+        from PySide6.QtWidgets import QDialog, QTextBrowser, QDialogButtonBox
+        from .. import changelog
+        d = QDialog(self)
+        d.setWindowTitle("Novidades do Contador CCV" if since else "Histórico de versões")
+        d.resize(620, 560)
+        v = QVBoxLayout(d)
+        head = QLabel(f"Versão instalada: <b>{__version__}</b>" +
+                      ("  ·  o que mudou desde a sua versão anterior" if since else ""))
+        v.addWidget(head)
+        tb = QTextBrowser(); tb.setOpenExternalLinks(True)
+        tb.setStyleSheet(f"QTextBrowser {{ background:{theme.INSET}; border:1px solid {theme.BORDER}; "
+                         f"border-radius:8px; padding:8px; }}")
+        tb.setHtml(changelog.html(since) or changelog.html())
+        v.addWidget(tb, 1)
+        bb = QDialogButtonBox(QDialogButtonBox.Close)
+        bb.button(QDialogButtonBox.Close).setText("Fechar")
+        if since:
+            all_btn = bb.addButton("Ver histórico completo", QDialogButtonBox.ActionRole)
+            all_btn.clicked.connect(lambda: tb.setHtml(changelog.html()))
+        bb.rejected.connect(d.reject); bb.accepted.connect(d.accept)
+        v.addWidget(bb)
+        d.exec()
+
+    def _whats_new(self):
+        """Mostra as novidades uma vez depois de cada atualização."""
+        from PySide6.QtCore import QSettings
+        st = QSettings("Ecominas", "ContadorCCV")
+        last = st.value("ultima_versao_vista", "")
+        st.setValue("ultima_versao_vista", __version__)
+        if last and last != __version__:
+            self.show_changelog(since=last)
 
     def start_tour(self, which: str):
         from .tour import Tour

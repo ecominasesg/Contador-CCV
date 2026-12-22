@@ -26,7 +26,7 @@ from .croqui import CroquiView, CroquiToolbar
 from .widgets import Timeline, MovementTable, SlotPanel
 from .dialogs import SessionDialog, KeysDialog, IMAGE_FILTER, VIDEO_FILTER
 
-SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0]
+SPEEDS = [0.25, 0.5, 1.0, 1.5, 2.0, 3.0, 4.0, 6.0, 8.0, 10.0, 12.0]
 SESSION_FILTER = "Contagem CCV (*.ccv);;Todos os arquivos (*)"
 
 
@@ -164,6 +164,9 @@ class MainWindow(QMainWindow):
         s = QLabel("MAPA DE MOVIMENTOS · CROQUI"); s.setObjectName("section"); row.addWidget(s); row.addStretch()
         b = QPushButton("+ Movimento"); b.clicked.connect(self.add_movement); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
         self.add_mov_btn = b
+        b = QPushButton("Trocar vídeo"); b.clicked.connect(self.change_video); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
+        b.setToolTip("Troca só o vídeo (e a hora do 1º quadro), sem mexer nos outros dados da interseção")
+        self.video_btn = b
         b = QPushButton("Trocar imagem"); b.clicked.connect(self.change_croqui); b.setFocusPolicy(Qt.NoFocus); row.addWidget(b)
         self.croqui_img_btn = b
         pv.addLayout(row)
@@ -366,6 +369,39 @@ class MainWindow(QMainWindow):
     # ======================================================================
     # croqui / movimentos / teclas
     # ======================================================================
+    def change_video(self):
+        from .dialogs import ChangeVideoDialog
+        was_playing = self.player.playbackState() == QMediaPlayer.PlayingState
+        self.player.pause()
+        d = ChangeVideoDialog(self.session, self)
+        if not d.exec():
+            if was_playing:
+                self.player.play()
+            return
+        s = self.session
+        old_start = s.start_dt()
+        old_name = Path(s.video_path).name if s.video_path else ""
+        for e in list(s.events) + list(s.undone):      # registros antigos: guarda de qual vídeo vieram
+            if not e.video:
+                e.video, e.video_ms = old_name, e.t_ms
+        old_clock = s.clock_at(int(self.player.position())) if self.player.duration() > 0 else None
+        s.video_path = d.video
+        s.start_time = d.start
+        if d.keep_clock:
+            # mantém cada registro na mesma hora real (o tempo no vídeo novo muda junto com a hora inicial)
+            delta = int((old_start - s.start_dt()).total_seconds() * 1000)
+            for e in list(s.events) + list(s.undone):
+                e.t_ms += delta
+        # volta ao mesmo horário real em que estava, se ele existir no vídeo novo
+        resume = int((old_clock - s.start_dt()).total_seconds() * 1000) if old_clock else 0
+        self._resume_ms = max(resume, 0)
+        s.last_position_ms = self._resume_ms
+        s.duration_ms = 0
+        self.player.setSource(QUrl.fromLocalFile(s.video_path))
+        self.player.pause()
+        self._changed()
+        self.status.showMessage(f"Vídeo trocado: {Path(s.video_path).name}, 1º quadro às {s.start_time}.", 8000)
+
     def change_croqui(self):
         p, _ = QFileDialog.getOpenFileName(self, "Croqui da interseção", "", IMAGE_FILTER)
         if p:
@@ -480,6 +516,7 @@ class MainWindow(QMainWindow):
             return True
         pos = int(self.player.position())
         self.session.events.append(Event(pos, code, cls, slot=slot, key=text,
+                                         video=Path(self.session.video_path).name, video_ms=pos,
                                          registered_at=datetime.now().isoformat(timespec="seconds"),
                                          counter=self.session.counter_name or self.store.current))
         self.redo_stack.clear()   # registro novo: não há mais o que refazer

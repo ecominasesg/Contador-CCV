@@ -39,7 +39,7 @@ O vídeo final guarda nos metadados de onde veio (arquivos de origem e acerto do
    | E | J | K | L | Ç |
    | F | M | , | . | ; |
 
-   Espaço = play/pausa · ← → = 10 s · [ ] = velocidade · Ctrl+Z = desfaz o último registro · Ctrl+Y = refaz.
+   Espaço = play/pausa · ← → = 10 s · [ ] = velocidade (0,25× a 12×) · Ctrl+Z = desfaz o último registro · Ctrl+Y = refaz.
    Tudo pode ser trocado em **Configurar teclas**, com um perfil por contador.
 5. Terminada a passada, marque os movimentos como contados (✓), troque os slots e volte o vídeo
    para contar os seguintes. Tudo fica no mesmo arquivo `.ccv`.
@@ -99,3 +99,10 @@ se ainda assim não achar o vídeo, pede para indicá-lo uma vez e procura o cro
 
 Ficam só no computador (`%APPDATA%\ContadorCCV`): perfis de teclas, cópias de segurança das planilhas e o
 salvamento automático de contagens que ainda não foram salvas com nome.
+
+## Interseção filmada de mais de uma posição
+
+Use **Trocar vídeo** (acima do croqui): escolha o vídeo da outra posição e a hora do 1º quadro (vídeos do
+Preparar vídeo trazem a hora no nome e ela é preenchida sozinha). Interseção, croqui, movimentos e teclas
+continuam iguais; os registros já feitos ficam no mesmo horário real, e o log de auditoria mostra de qual
+vídeo veio cada registro. O programa volta ao mesmo horário em que você estava no vídeo anterior.

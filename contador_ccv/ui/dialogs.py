@@ -253,3 +253,55 @@ class KeysDialog(QDialog):
         self.store.current = self.cur
         self.store.save()
         self.accept()
+
+
+class ChangeVideoDialog(QDialog):
+    """Troca só o vídeo e a hora do 1º quadro, mantendo interseção, croqui, movimentos e registros.
+    Uso típico: a mesma interseção filmada de mais de uma posição, para pegar todos os movimentos."""
+
+    def __init__(self, session: Session, parent=None):
+        super().__init__(parent)
+        import re
+        from pathlib import Path
+        from PySide6.QtWidgets import QCheckBox
+        from .widgets import TimeField
+        self.setWindowTitle("Trocar vídeo")
+        self.setMinimumWidth(580)
+        form = QFormLayout(self)
+        form.setLabelAlignment(Qt.AlignRight)
+        self.path = QLineEdit(session.video_path)
+        form.addRow("Vídeo", _file_row(self.path, "Vídeo da outra posição de câmera", VIDEO_FILTER, self))
+        self.start_field = TimeField(QTime.fromString(session.start_time, "HH:mm:ss"))
+        form.addRow("Hora do 1º quadro", self.start_field)
+        hint = QLabel("Vídeos do Preparar vídeo começam no início do corte, que vem no nome "
+                      "(ex.: …0600-0900.mp4 → 06:00:00).")
+        hint.setObjectName("muted"); hint.setWordWrap(True); form.addRow("", hint)
+
+        def guess(p):
+            m = re.search(r"(\d{2})(\d{2})-\d{4}\D*$", Path(p).stem)
+            if m and int(m.group(1)) < 24 and int(m.group(2)) < 60:
+                self.start_field.setTime(QTime(int(m.group(1)), int(m.group(2)), 0))
+        self.path.textChanged.connect(guess)
+
+        self.keep = QCheckBox("Manter os registros já feitos no mesmo horário real")
+        self.keep.setChecked(True)
+        if session.events:
+            form.addRow("", self.keep)
+            info = QLabel(f"Esta contagem já tem {len(session.events)} registros. Com a opção marcada, cada um "
+                          "continua no mesmo intervalo de 15 min, mesmo que o vídeo novo comece em outra hora; "
+                          "o log de auditoria continua mostrando de qual vídeo veio cada registro.")
+            info.setObjectName("muted"); info.setWordWrap(True); form.addRow("", info)
+        bb = QDialogButtonBox(QDialogButtonBox.Ok | QDialogButtonBox.Cancel)
+        bb.button(QDialogButtonBox.Ok).setText("Trocar")
+        bb.accepted.connect(self._ok); bb.rejected.connect(self.reject)
+        form.addRow(bb)
+
+    def _ok(self):
+        from pathlib import Path
+        p = self.path.text().strip()
+        if not p or not Path(p).exists():
+            QMessageBox.warning(self, "Vídeo", "Escolha um arquivo de vídeo que exista."); return
+        self.video = p
+        self.start = self.start_field.time().toString("HH:mm:ss")
+        self.keep_clock = self.keep.isChecked()
+        self.accept()

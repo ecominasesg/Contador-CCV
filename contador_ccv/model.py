@@ -52,6 +52,8 @@ class Event:
     registered_at: str = ""   # data e hora do computador no toque
     counter: str = ""         # quem contou
     undone_at: str = ""       # preenchido quando o registro é desfeito
+    video: str = ""           # arquivo de vídeo em que foi registrado (várias posições de câmera)
+    video_ms: int = -1        # tempo nesse vídeo no momento do toque (auditoria)
 
 
 @dataclass

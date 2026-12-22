@@ -68,12 +68,13 @@ def export_log(s: Session, path: str | Path) -> dict:
     for n, i in enumerate(order, start=1):
         e = s.events[i]
         iv = s.interval_start_min(e.t_ms)
-        rows.append([n, i + 1, s.clock_at(e.t_ms).strftime("%H:%M:%S"), _vt(e.t_ms),
+        vt = e.video_ms if e.video_ms >= 0 else e.t_ms
+        rows.append([n, i + 1, s.clock_at(e.t_ms).strftime("%H:%M:%S"), _vt(vt), e.video or Path(s.video_path).name,
                      f"{fmt_hm(iv)}–{fmt_hm(iv + 15)}", f"{s.intersection}.{e.mov}", e.mov,
                      CLASS_LABELS[e.cls], e.slot, e.key, _reg(e.registered_at), e.counter])
-    _table(ws, ["Nº", "Ordem do toque", "Hora real", "Tempo do vídeo", "Intervalo", "Aba Calc. CCV",
+    _table(ws, ["Nº", "Ordem do toque", "Hora real", "Tempo do vídeo", "Vídeo", "Intervalo", "Aba Calc. CCV",
                 "Movimento", "Categoria", "Slot", "Tecla", "Registrado em", "Contador(a)"],
-           rows, [7, 10, 11, 15, 14, 13, 11, 12, 6, 7, 20, 18])
+           rows, [7, 10, 11, 15, 28, 14, 13, 11, 12, 6, 7, 20, 18])
 
     # ----- Resumo 15 min (confere com o Calc. CCV) -----
     ws = wb.create_sheet("Resumo 15 min")
@@ -91,10 +92,11 @@ def export_log(s: Session, path: str | Path) -> dict:
 
     # ----- Desfeitos -----
     ws = wb.create_sheet("Desfeitos")
-    rows = [[n, s.clock_at(e.t_ms).strftime("%H:%M:%S"), _vt(e.t_ms), e.mov, CLASS_LABELS[e.cls], e.slot, e.key,
+    rows = [[n, s.clock_at(e.t_ms).strftime("%H:%M:%S"), _vt(e.video_ms if e.video_ms >= 0 else e.t_ms),
+             e.video, e.mov, CLASS_LABELS[e.cls], e.slot, e.key,
              _reg(e.registered_at), _reg(e.undone_at), e.counter] for n, e in enumerate(s.undone, start=1)]
-    _table(ws, ["Nº", "Hora real", "Tempo do vídeo", "Movimento", "Categoria", "Slot", "Tecla",
-                "Registrado em", "Desfeito em", "Contador(a)"], rows, [6, 11, 15, 11, 12, 6, 7, 20, 20, 18])
+    _table(ws, ["Nº", "Hora real", "Tempo do vídeo", "Vídeo", "Movimento", "Categoria", "Slot", "Tecla",
+                "Registrado em", "Desfeito em", "Contador(a)"], rows, [6, 11, 15, 28, 11, 12, 6, 7, 20, 20, 18])
 
     wb.save(path)
     return {"registros": len(s.events), "desfeitos": len(s.undone)}
